@@ -1,0 +1,29 @@
+[
+  {
+    "id": "company-a",
+    "name": "Công ty mẫu A",
+    "legal_name": "CÔNG TY TNHH KHÁCH HÀNG DOANH NGHIỆP MẪU A",
+    "tax_code": "9911112222",
+    "address": "Số 456 Đường Võ Văn Tần, Phường 5, Quận 3, TP. Hồ Chí Minh",
+    "industry": "Thương mại",
+    "active": true
+  },
+  {
+    "id": "company-b",
+    "name": "Công ty mẫu B",
+    "legal_name": "CÔNG TY CỔ PHẦN ĐỐI TÁC KẾ TOÁN DEMO B",
+    "tax_code": "9922223333",
+    "address": "Số 79 Đường Điện Biên Phủ, Quận Bình Thạnh, TP. Hồ Chí Minh",
+    "industry": "Dịch vụ",
+    "active": true
+  },
+  {
+    "id": "company-c",
+    "name": "Công ty mẫu C",
+    "legal_name": "DOANH NGHIỆP TƯ NHÂN THỬ NGHIỆM C",
+    "tax_code": "9933334444-002",
+    "address": "Số 12 Đường Xa Lộ Hà Nội, TP. Thủ Đức, TP. Hồ Chí Minh",
+    "industry": "Vận tải",
+    "active": true
+  }
+]
