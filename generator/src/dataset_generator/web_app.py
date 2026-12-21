@@ -58,7 +58,28 @@ def load_companies() -> list[dict]:
 
     try:
         data = json.loads(COMPANY_FILE.read_text(encoding="utf-8"))
-        return data if isinstance(data, list) else DEFAULT_COMPANIES
+        if not isinstance(data, list):
+            return DEFAULT_COMPANIES
+        # Migrate only shipped legacy defaults; preserve custom companies and active flags.
+        legacy_tax_ids = {
+            "company-a": "9901111222",
+            "company-b": "9902222333",
+            "company-c": "9903333444",
+        }
+        defaults = {company["id"]: company for company in DEFAULT_COMPANIES}
+        migrated = False
+        for index, company in enumerate(data):
+            company_id = company.get("id")
+            canonical = defaults.get(company_id)
+            if canonical and company.get("tax_code") == legacy_tax_ids.get(company_id):
+                data[index] = {
+                    **company,
+                    **{key: canonical[key] for key in ("name", "legal_name", "tax_code", "address", "industry")},
+                }
+                migrated = True
+        if migrated:
+            save_companies(data)
+        return data
     except (OSError, json.JSONDecodeError):
         return DEFAULT_COMPANIES
 
