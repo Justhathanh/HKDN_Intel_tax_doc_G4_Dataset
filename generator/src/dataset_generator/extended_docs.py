@@ -317,12 +317,40 @@ def write_extended_bundle(doc: ExtendedDocument, out_dir: Path, seed: int = 42, 
             "present": value is not None and value != "",
         }
 
+    from .registry import get_document_type
+
+    spec = get_document_type(doc.document_type)
+
+    def resolve_schema_path(path: str):
+        value: Any = doc
+        for part in path.split("."):
+            value = value.get(part) if isinstance(value, dict) else getattr(value, part, None)
+            if value is None:
+                break
+        return value
+
+    schema_fields = {}
+    for schema_field in (*spec.required_fields, *spec.optional_fields, *spec.conditional_fields):
+        paths = spec.model_paths_for(schema_field)
+        if not paths:
+            continue
+        values = {path: resolve_schema_path(path) for path in paths}
+        normalized = next(iter(values.values())) if len(values) == 1 else values
+        schema_fields[schema_field] = {
+            "displayed": normalized,
+            "normalized": normalized,
+            "present": all(value is not None and value != "" for value in values.values()),
+            "source_paths": list(paths),
+        }
+
     gt = {
         "document_id": doc.document_id,
         "document_type": doc.document_type,
         "document_label": "reference_unverified_synthetic",
         "schema_verified": False,
+        "registry_status": spec.status,
         "fields": {
+            **schema_fields,
             "reference_code": gt_field(doc.reference_code),
             "issue_date": {
                 "displayed": format_vn_date(doc.issue_date),
