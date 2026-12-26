@@ -273,7 +273,7 @@ DOCUMENT_TYPE_REGISTRY: dict[str, DocumentTypeSpec] = {
             ("chapter_code", ("metadata.chapter_code",)),
             ("sub_item_code", ("metadata.sub_item_code",)),
         ),
-        unmapped_required_fields=("payment_date", "treasury_account"),
+        model_field_map=(("taxpayer_name", ("recipient_name",)), ("taxpayer_tax_code", ("recipient_tax_code",)), ("payment_date", ("issue_date",)), ("treasury_account", ("metadata.treasury_account",)), ("amount", ("total_amount",)), ("collecting_agency", ("issuer_name",)), ("chapter_code", ("metadata.chapter_code",)), ("sub_item_code", ("metadata.sub_item_code",))),
     ),
 
     "tax_notice": DocumentTypeSpec(
@@ -304,7 +304,7 @@ DOCUMENT_TYPE_REGISTRY: dict[str, DocumentTypeSpec] = {
             ("deadline_date", ("metadata.deadline_date",)),
             ("payable_amount", ("total_amount",)),
         ),
-        unmapped_required_fields=("content",),
+        model_field_map=(("notice_number", ("reference_code",)), ("notice_date", ("issue_date",)), ("issuing_tax_authority", ("issuer_name",)), ("taxpayer_tax_code", ("recipient_tax_code",)), ("content", ("metadata.content",)), ("deadline_date", ("metadata.deadline_date",)), ("payable_amount", ("total_amount",))),
     ),
 
     "fee_receipt": DocumentTypeSpec(
@@ -339,7 +339,7 @@ DOCUMENT_TYPE_REGISTRY: dict[str, DocumentTypeSpec] = {
             ("payer_address", ("recipient_address",)),
             ("payer_tax_code", ("recipient_tax_code",)),
         ),
-        unmapped_required_fields=("template_code",),
+        model_field_map=(("template_code", ("metadata.template_code",)), ("serial", ("metadata.serial",)), ("receipt_number", ("metadata.receipt_number",)), ("issue_date", ("issue_date",)), ("collector_name", ("issuer_name",)), ("payer_name", ("recipient_name",)), ("amount", ("total_amount",)), ("payer_address", ("recipient_address",)), ("payer_tax_code", ("recipient_tax_code",))),
     ),
 
     "pit_withholding": DocumentTypeSpec(
