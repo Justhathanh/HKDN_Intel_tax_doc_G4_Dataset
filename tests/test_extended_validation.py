@@ -32,6 +32,28 @@ def make_document(**overrides):
         ],
     }
     values.update(overrides)
+    document_type = values["document_type"]
+    required_metadata = {
+        "sales_invoice": {
+            "form_number": "2",
+            "series": "2C26TAA",
+            "invoice_number": "00000001",
+        },
+        "adjustment_invoice": {
+            "reference_series": "C26TAA",
+            "reference_invoice_number": "00000001",
+            "reason": "Điều chỉnh dữ liệu giả lập",
+        },
+        "replacement_invoice": {
+            "reference_series": "C26TAA",
+            "reference_invoice_number": "00000001",
+            "reason": "Thay thế dữ liệu giả lập",
+        },
+    }.get(document_type, {})
+    values["metadata"] = {
+        **required_metadata,
+        **(values.get("metadata") or {}),
+    }
     return SimpleNamespace(**values)
 
 
