@@ -22,10 +22,10 @@ OUTPUT_ROOT = ROOT / "datasets" / "companies"
 DEFAULT_COMPANIES = [
     {
         "id": "company-a",
-        "name": "Công ty mẫu A",
-        "legal_name": "CÔNG TY TNHH THƯƠNG MẠI MẪU A (DỮ LIỆU GIẢ LẬP)",
-        "tax_code": "9901111222",
-        "address": "Địa chỉ giả lập, TP. Hồ Chí Minh",
+        "name": "Công ty khách hàng doanh nghiệp mẫu A",
+        "legal_name": "CÔNG TY TNHH KHÁCH HÀNG DOANH NGHIỆP MẪU A",
+        "tax_code": "9911112222",
+        "address": "Số 456 Đường Võ Văn Tần, Phường 5, Quận 3, TP. Hồ Chí Minh",
         "industry": "Thương mại",
         "active": True,
     },
