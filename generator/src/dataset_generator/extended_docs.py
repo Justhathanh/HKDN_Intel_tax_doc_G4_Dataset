@@ -252,7 +252,20 @@ def render_extended_pdf(doc: ExtendedDocument, path: Path):
     tax_recip = f"<b>Mã số thuế:</b> {doc.recipient_tax_code}<br/>" if doc.recipient_tax_code else ""
     meta_line = ""
     if doc.document_type == "state_budget_payment":
-        meta_line = f"<br/><b>Chương:</b> {doc.metadata['chapter_code']} &nbsp;|&nbsp; <b>Tiểu mục:</b> {doc.metadata['sub_item_code']} &nbsp;|&nbsp; <b>Kỳ thuế:</b> {doc.metadata['tax_period']}"
+        meta_line = (
+            f"<br/><b>Ngày nộp:</b> {format_vn_date(doc.metadata['payment_date'])}"
+            f" &nbsp;|&nbsp; <b>Tài khoản Kho bạc:</b> {doc.metadata['treasury_account']}"
+            f" &nbsp;|&nbsp; <b>Chương:</b> {doc.metadata['chapter_code']}"
+            f" &nbsp;|&nbsp; <b>Tiểu mục:</b> {doc.metadata['sub_item_code']}"
+            f" &nbsp;|&nbsp; <b>Kỳ thuế:</b> {doc.metadata['tax_period']}"
+        )
+    elif doc.document_type == "tax_notice":
+        meta_line = f"<br/><b>Nội dung thông báo:</b> {doc.metadata['content']}"
+    elif doc.document_type == "fee_receipt":
+        meta_line = (
+            f"<br/><b>Mẫu biên lai:</b> {doc.metadata['template_code']}"
+            f" &nbsp;|&nbsp; <b>Ký hiệu:</b> {doc.metadata['serial']}"
+        )
     elif doc.document_type == "pit_withholding":
         meta_line = f"<br/><b>Tổng thu nhập chịu thuế:</b> {money(doc.metadata['taxable_income'])} VND &nbsp;|&nbsp; <b>Kỳ trả thu nhập:</b> {doc.metadata['income_period']}"
 
