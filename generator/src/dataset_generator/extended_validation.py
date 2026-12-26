@@ -10,6 +10,8 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from .registry import get_document_type
+
 EXTENDED_GENERATOR_TYPES = frozenset(
     {
         "sales_invoice",
@@ -50,6 +52,22 @@ def validate_extended_document(doc: Any) -> list[str]:
     for field_name in ("title", "reference_code", "issuer_name", "recipient_name"):
         if not _required_text(getattr(doc, field_name, None)):
             errors.append(f"{field_name} is required")
+
+    if document_type in EXTENDED_GENERATOR_TYPES:
+        spec = get_document_type(document_type)
+        for schema_field in spec.required_fields:
+            paths = spec.model_paths_for(schema_field)
+            if not paths:
+                errors.append(f"{schema_field} has no generator mapping")
+                continue
+            for path in paths:
+                value: Any = doc
+                for part in path.split("."):
+                    value = value.get(part) if isinstance(value, dict) else getattr(value, part, None)
+                    if value is None:
+                        break
+                if value is None or value == "":
+                    errors.append(f"required schema field '{schema_field}' is missing ({path})")
 
     issue_date = getattr(doc, "issue_date", None)
     try:
