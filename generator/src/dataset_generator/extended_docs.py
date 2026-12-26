@@ -139,7 +139,7 @@ def create_extended_document(doc_type: str, seed: int = 42) -> ExtendedDocument:
             recipient_tax_code=buyer_tax,
             recipient_address=buyer_addr,
             total_amount=tax_amt,
-            metadata={"chapter_code": "754", "sub_item_code": "1701", "tax_period": "Q3/2026", "bank_name": "Vietcombank CN TP.HCM"},
+            metadata={"chapter_code": "754", "sub_item_code": "1701", "tax_period": "Q3/2026", "bank_name": "Vietcombank CN TP.HCM", "payment_date": issue_dt, "treasury_account": "7111.0.1056789"},
             items=[{"name": "Thuế Giá trị gia tăng hàng sản xuất kinh doanh trong nước", "unit": "Kỳ", "quantity": Decimal("1"), "unit_price": tax_amt, "amount": tax_amt}],
         )
 
@@ -158,7 +158,7 @@ def create_extended_document(doc_type: str, seed: int = 42) -> ExtendedDocument:
             recipient_tax_code=buyer_tax,
             recipient_address=buyer_addr,
             total_amount=due_amt,
-            metadata={"deadline_date": "2026-12-31", "notice_type": "Thông báo tiền thuế nợ"},
+            metadata={"deadline_date": "2026-12-31", "notice_type": "Thông báo tiền thuế nợ", "content": "Thông báo nghĩa vụ nộp tiền thuế và tiền chậm nộp theo dữ liệu giả lập của kỳ tính thuế Q3/2026."},
             items=[{"name": "Tiền thuế TNDN tạm nộp theo tờ khai mẫu", "unit": "Khoản", "quantity": Decimal("1"), "unit_price": due_amt, "amount": due_amt}],
         )
 
@@ -177,7 +177,7 @@ def create_extended_document(doc_type: str, seed: int = 42) -> ExtendedDocument:
             recipient_tax_code=buyer_tax,
             recipient_address=buyer_addr,
             total_amount=fee_amt,
-            metadata={"serial": "BL26P", "receipt_number": f"{seed:07d}"},
+            metadata={"template_code": "01BLP", "serial": "BL26P", "receipt_number": f"{seed:07d}"},
             items=[{"name": "Lệ phí cấp giấy chứng nhận đăng ký kinh doanh (Mẫu)", "unit": "Lần", "quantity": Decimal("1"), "unit_price": fee_amt, "amount": fee_amt}],
         )
 
