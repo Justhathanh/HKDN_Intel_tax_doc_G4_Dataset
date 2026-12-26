@@ -342,17 +342,27 @@ def write_extended_bundle(doc: ExtendedDocument, out_dir: Path, seed: int = 42, 
                 break
         return value
 
+    def json_safe(value: Any):
+        if isinstance(value, Decimal):
+            return str(value)
+        if isinstance(value, dict):
+            return {key: json_safe(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [json_safe(item) for item in value]
+        return value
+
     schema_fields = {}
     for schema_field in (*spec.required_fields, *spec.optional_fields, *spec.conditional_fields):
         paths = spec.model_paths_for(schema_field)
         if not paths:
             continue
-        values = {path: resolve_schema_path(path) for path in paths}
+        raw_values = {path: resolve_schema_path(path) for path in paths}
+        values = {path: json_safe(value) for path, value in raw_values.items()}
         normalized = next(iter(values.values())) if len(values) == 1 else values
         schema_fields[schema_field] = {
             "displayed": normalized,
             "normalized": normalized,
-            "present": all(value is not None and value != "" for value in values.values()),
+            "present": all(value is not None and value != "" for value in raw_values.values()),
             "source_paths": list(paths),
         }
 
