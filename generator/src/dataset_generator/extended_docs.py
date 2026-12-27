@@ -261,7 +261,7 @@ def render_extended_pdf(doc: ExtendedDocument, path: Path):
         Spacer(1, 2 * mm),
         Paragraph("DỮ LIỆU GIẢ LẬP - MẪU THAM CHIẾU CHƯA XÁC MINH SCHEMA PHÁP LÝ", wm_style),
         Spacer(1, 3 * mm),
-    ]
+    ])
 
     # Khối tham chiếu riêng cho Hóa đơn điều chỉnh / thay thế
     if doc.document_type in ("adjustment_invoice", "replacement_invoice"):

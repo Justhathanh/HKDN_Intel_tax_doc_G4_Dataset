@@ -327,6 +327,7 @@ def test_extended_invoice_pdfs_show_series_and_invoice_number(tmp_path):
         with fitz.open(pdf_path) as pdf:
             extracted_text = "\n".join(page.get_text() for page in pdf)
 
+        assert f"Mẫu số: {document.metadata['form_number']}" in extracted_text
         assert f"Ký hiệu: {document.metadata['series']}" in extracted_text
         assert f"Số hóa đơn: {document.metadata['invoice_number']}" in extracted_text
         assert f"Số tham chiếu: {document.reference_code}" in extracted_text
