@@ -232,7 +232,32 @@ def render_extended_pdf(doc: ExtendedDocument, path: Path):
  
     story = [
         Paragraph(f"<b>{doc.title}</b>", title_style),
-        Paragraph(f"<i>{format_vn_date(doc.issue_date)} &nbsp;|&nbsp; Số tham chiếu: {doc.reference_code}</i>", cell_c),
+    ]
+
+    if doc.document_type in {"sales_invoice", "adjustment_invoice", "replacement_invoice"}:
+        identity_parts = (
+            ("Mẫu số", doc.metadata.get("form_number")),
+            ("Ký hiệu", doc.metadata.get("series")),
+            ("Số hóa đơn", doc.metadata.get("invoice_number")),
+        )
+        identity_markup = " &nbsp;|&nbsp; ".join(
+            f"<b>{label}:</b> {value}"
+            for label, value in identity_parts
+            if value not in (None, "")
+        )
+        header_text = (
+            f"{format_vn_date(doc.issue_date)}"
+            f"<br/>{identity_markup}"
+            f"<br/><b>Số tham chiếu:</b> {doc.reference_code}"
+        )
+    else:
+        header_text = (
+            f"{format_vn_date(doc.issue_date)}"
+            f" &nbsp;|&nbsp; Số tham chiếu: {doc.reference_code}"
+        )
+
+    story.extend([
+        Paragraph(header_text, cell_c),
         Spacer(1, 2 * mm),
         Paragraph("DỮ LIỆU GIẢ LẬP - MẪU THAM CHIẾU CHƯA XÁC MINH SCHEMA PHÁP LÝ", wm_style),
         Spacer(1, 3 * mm),
@@ -374,6 +399,9 @@ def write_extended_bundle(doc: ExtendedDocument, out_dir: Path, seed: int = 42, 
         "registry_status": spec.status,
         "fields": {
             **schema_fields,
+            "form_number": gt_field(doc.metadata.get("form_number")),
+            "series": gt_field(doc.metadata.get("series")),
+            "invoice_number": gt_field(doc.metadata.get("invoice_number")),
             "reference_code": gt_field(doc.reference_code),
             "issue_date": {
                 "displayed": format_vn_date(doc.issue_date),

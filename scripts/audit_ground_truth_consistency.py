@@ -5,12 +5,8 @@ from pathlib import Path
 from collections import Counter
 
 
-BATCH = Path(
-    "datasets/companies/company-a/"
-    "BATCH-20261125-060347-c1007f"
-)
-
-DOCS = BATCH / "documents"
+ROOT = Path(__file__).resolve().parents[1]
+DOCS = ROOT / "datasets" / "companies"
 
 
 LEGACY_FIELDS = [
@@ -36,6 +32,9 @@ EXTENDED_MAPPING = {
     "recipient.name": "recipient_name",
     "recipient.tax_code": "recipient_tax_code",
     "recipient.address": "recipient_address",
+    "form_number": "metadata.form_number",
+    "series": "metadata.series",
+    "invoice_number": "metadata.invoice_number",
     "issue_date": "issue_date",
     "reference_code": "reference_code",
     "totals.total_amount": "total_amount",
@@ -198,7 +197,7 @@ def compare_document(folder):
 
 def main():
     if not DOCS.exists():
-        print(f"ERROR: Documents directory not found: {DOCS}")
+        print(f"ERROR: Dataset directory not found: {DOCS}")
         sys.exit(1)
 
     results = []

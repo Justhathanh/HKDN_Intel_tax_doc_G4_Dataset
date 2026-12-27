@@ -304,3 +304,29 @@ def test_document_folder_collision_keeps_code_and_adds_folder_suffix(tmp_path):
 
     assert first.name == "tax_invoice027"
     assert second.name == "tax_invoice027__2"
+
+
+
+def test_extended_invoice_pdfs_show_series_and_invoice_number(tmp_path):
+    import fitz
+
+    from dataset_generator.extended_docs import (
+        create_extended_document,
+        render_extended_pdf,
+    )
+
+    for document_type in (
+        "sales_invoice",
+        "adjustment_invoice",
+        "replacement_invoice",
+    ):
+        document = create_extended_document(document_type, seed=233)
+        pdf_path = tmp_path / f"{document_type}.pdf"
+        render_extended_pdf(document, pdf_path)
+
+        with fitz.open(pdf_path) as pdf:
+            extracted_text = "\n".join(page.get_text() for page in pdf)
+
+        assert f"Ký hiệu: {document.metadata['series']}" in extracted_text
+        assert f"Số hóa đơn: {document.metadata['invoice_number']}" in extracted_text
+        assert f"Số tham chiếu: {document.reference_code}" in extracted_text
