@@ -124,13 +124,13 @@ $env:DATASET_FONT_PATH = "C:\Windows\Fonts\arial.ttf"
 ### 2. Tạo bộ dữ liệu kiểm thử & tự động xuất file nén `.zip`
 
 **Cách 1: Chế độ tương tác nhanh (Khuyên dùng)**
-Chỉ cần gõ đúng 1 lệnh sau và nhấn **Enter** 3 lần để nhận cấu hình mặc định:
+Chạy lệnh sau và nhấn **Enter** qua 5 câu hỏi để nhận cấu hình mặc định:
 
 ```bash
 python -m dataset_generator.cli
 ```
 
-Hệ thống sẽ hiển thị 3 câu hỏi tùy chọn (bấm **Enter** liên tiếp để dùng mặc định):
+Hệ thống sẽ hiển thị 5 câu hỏi tùy chọn (bấm **Enter** liên tiếp để dùng mặc định):
 
 1. Số lượng hóa đơn hợp lệ muốn tạo _(mặc định: 5)_
 2. Có tạo kèm hóa đơn lỗi & file hỏng không? _(mặc định: y)_
@@ -138,13 +138,13 @@ Hệ thống sẽ hiển thị 3 câu hỏi tùy chọn (bấm **Enter** liên t
 
 Kết quả xuất ra tại:
 
-- Thư mục chi tiết: `datasets/samples/sample-42/`
-- File nén sẵn sàng sử dụng: `datasets/samples/sample-42.zip`
+- Thư mục chi tiết: `datasets/samples/thtax-dataset-seed42/`
+- File nén sẵn sàng sử dụng: `datasets/samples/thtax-dataset-seed42.zip`
 
 **Cách 2: Sinh bộ dữ liệu kiểm thử đầy đủ bằng tham số**
 
 ```bash
-# Sinh 5 hóa đơn hợp lệ + 3 hóa đơn lỗi nghiệp vụ + 3 mẫu file lỗi định dạng + xuất file .zip
+# Sinh 5 hóa đơn hợp lệ + 5 hóa đơn lỗi nghiệp vụ + 3 mẫu file lỗi định dạng + xuất file .zip
 python -m dataset_generator.cli --count 5 --seed 100 --include-negative --zip --output datasets/samples
 ```
 
