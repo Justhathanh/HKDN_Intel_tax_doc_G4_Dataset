@@ -1,4 +1,4 @@
-# THTAX Synthetic Tax Invoice Dataset Generator
+﻿# THTAX Synthetic Tax Invoice Dataset Generator
 
 Repository tạo **hóa đơn điện tử giả lập có bố cục gần với chứng từ thực tế** để kiểm thử pipeline THTAX: upload, classification, PDF text extraction, OCR, XML parsing và field extraction.
 
@@ -228,6 +228,37 @@ Mỗi batch có ZIP cùng tên ở cạnh thư mục batch. Không đưa dữ li
 **Giới hạn hiện tại:** Web UI chỉ bật loại chứng từ `supported` trong registry (hiện là `vat_invoice`). Các loại `needs_review`/`planned` không được mở cho đến khi schema và quy tắc nghiệp vụ được xác minh. PDF layout và biến thể OCR hiện tại vẫn là phiên bản MVP; giao diện quản lý không đồng nghĩa đã có nhiều layout thực tế.
 
 
+
+### Bộ kiểm thử tích hợp THTax
+
+Tab **Bộ kiểm thử THTax** tạo dữ liệu giả lập dành riêng cho repo ingestion THTax.
+
+Các tham số:
+- Pháp nhân: chọn công ty và mã số thuế tương ứng.
+- Số mẫu mỗi nhóm: từ 2 đến 200.
+- Seed: điều khiển khả năng tái lập bộ dữ liệu.
+
+Bộ dữ liệu gồm:
+- XML hóa đơn theo định dạng nội bộ `tct-hdon-v1`.
+- PDF hóa đơn với hai layout.
+- PDF scan và ảnh chất lượng thấp.
+- Cặp XML/PDF liên quan, dữ liệu trùng lặp và sai pháp nhân.
+- Biên nhận, thông báo thuế, tài liệu không liên quan và PDF trộn.
+- Các trường hợp XML lỗi, XXE, PDF hỏng, PDF có mật khẩu,
+  vượt giới hạn số trang và dung lượng.
+
+Mỗi bộ tạo ra:
+- `*-upload.zip`: file đầu vào để upload lên THTax, không chứa đáp án.
+- `*.zip`: bộ đầy đủ gồm file đầu vào, `expected.csv` và `manifest.json`.
+
+Output được lưu riêng theo công ty tại:
+
+`datasets/companies/<company_id>/thtax-packs/`
+
+Tạo lại cùng công ty, seed và số mẫu sẽ ghi đè bộ dữ liệu tương ứng.
+
+**Lưu ý:** XML `tct-hdon-v1` là định dạng tích hợp nội bộ, chưa được xác minh là schema hóa đơn điện tử pháp lý.
+
 ## XML, linked scenarios and export profiles
 
 The Dataset Studio now writes a well-formed internal XML representation from each canonical document. This is an integration-test format only; it is **not** a legally verified e-invoice XML schema. Manifest fields explicitly retain `xml_schema_verified: false` and `xml_schema_version: null`.
@@ -347,3 +378,4 @@ Mean OCR confidence represents the OCR engine's recognition confidence. It is no
 - Errors in individual documents are recorded without stopping the remaining batch.
 
 Do not commit generated OCR reports or large experimental datasets unless explicitly required.
+

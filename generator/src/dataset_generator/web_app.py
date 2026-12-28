@@ -1,5 +1,7 @@
-
+﻿
 from __future__ import annotations
+
+from dataset_generator.thtax_pack import build_pack
 
 import json
 import re
@@ -568,6 +570,103 @@ def render_output_tab() -> None:
             st.error(f"Không thể xóa batch: {exc}")
 
 
+
+def render_thtax_tab(active: list[dict]) -> None:
+    st.subheader("Bộ kiểm thử cho repo THTax")
+    st.caption(
+        "Sinh bộ dữ liệu giả lập để kiểm thử ingestion, phân loại, "
+        "trích xuất và xử lý lỗi trên repo THTax."
+    )
+
+    if not active:
+        st.info("Hãy tạo hoặc kích hoạt công ty trong tab Quản lý công ty.")
+        return
+
+    labels = {
+        f'{company["name"]} · {company["tax_code"]}': company
+        for company in active
+    }
+    selected_label = st.selectbox(
+        "Pháp nhân", list(labels), key="thtax_pack_company"
+    )
+    company = labels[selected_label]
+
+    count = st.number_input(
+        "Số mẫu mỗi nhóm", min_value=2, max_value=200,
+        value=5, step=1, key="thtax_pack_count"
+    )
+    seed = st.number_input(
+        "Seed", min_value=1, max_value=1_000_000,
+        value=42, step=1, key="thtax_pack_seed"
+    )
+
+    st.caption(
+        f"Khoảng {int(count) * 13 + 51} file. "
+        f"MST trên THTax phải trùng: {company['tax_code']}"
+    )
+    st.warning(
+        "Dữ liệu là giả lập. Tạo lại cùng công ty, seed và số mẫu "
+        "sẽ ghi đè bộ dữ liệu tương ứng."
+    )
+
+    if st.button(
+        "Tạo bộ kiểm thử THTax",
+        type="primary",
+        use_container_width=True,
+        key="generate_thtax_pack",
+    ):
+        try:
+            with st.spinner("Đang tạo bộ kiểm thử THTax..."):
+                out = build_pack(
+                    company,
+                    OUTPUT_ROOT / company["id"] / "thtax-packs",
+                    int(count),
+                    int(seed),
+                )
+
+            st.session_state["thtax_pack_path"] = str(out)
+            st.session_state["thtax_pack_company_id"] = company["id"]
+            st.success("Đã tạo bộ kiểm thử thành công.")
+        except Exception as exc:
+            st.error(f"Không thể tạo bộ dữ liệu: {exc}")
+
+    if (
+        st.session_state.get("thtax_pack_company_id") == company["id"]
+        and st.session_state.get("thtax_pack_path")
+    ):
+        out = Path(st.session_state["thtax_pack_path"])
+
+        if out.exists():
+            st.write(f"Thư mục output: `{out}`")
+
+            upload_archive = out.parent / f"{out.name}-upload.zip"
+            full_archive = out.with_suffix(".zip")
+
+            col_upload, col_full = st.columns(2)
+
+            with col_upload:
+                if upload_archive.exists():
+                    st.download_button(
+                        "Tải ZIP để upload",
+                        data=upload_archive.read_bytes(),
+                        file_name=upload_archive.name,
+                        mime="application/zip",
+                        key=f"thtax-upload-{company['id']}",
+                        help="Không chứa expected.csv hoặc đáp án kiểm thử.",
+                    )
+
+            with col_full:
+                if full_archive.exists():
+                    st.download_button(
+                        "Tải ZIP đầy đủ",
+                        data=full_archive.read_bytes(),
+                        file_name=full_archive.name,
+                        mime="application/zip",
+                        key=f"thtax-full-{company['id']}",
+                        help="Bao gồm files, expected.csv và manifest.json.",
+                    )
+        else:
+            st.warning("Thư mục bộ kiểm thử không còn tồn tại.")
 def main() -> None:
     st.set_page_config(
         page_title="THTAX Dataset Studio",
@@ -594,13 +693,17 @@ def main() -> None:
         if company.get("active", True)
     ]
 
-    tab_generate, tab_companies, tab_output = st.tabs(
+    tab_pack, tab_generate, tab_companies, tab_output = st.tabs(
         [
+            "Bộ kiểm thử THTax",
             "Tạo dữ liệu",
             "Quản lý công ty",
             "Kho dữ liệu",
         ]
     )
+
+    with tab_pack:
+        render_thtax_tab(active)
 
     with tab_generate:
         render_generate_tab(active)
@@ -614,3 +717,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
