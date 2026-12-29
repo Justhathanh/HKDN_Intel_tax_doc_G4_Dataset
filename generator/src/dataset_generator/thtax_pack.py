@@ -457,14 +457,15 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
 
     path_of("unsafe/over-20MiB.pdf").write_bytes(exact_size_pdf + b" ")
     for path in sorted((files / "unsafe").iterdir()):
+        # Match the current THTAX upload/safety verdict codes.
         unsafe_error_codes = {
-            "xxe.xml": "xml_unsafe",
-            "malformed.xml": "xml_malformed",
-            "empty.pdf": "pdf_empty",
-            "fake.pdf": "pdf_invalid",
-            "password.pdf": "pdf_encrypted",
-            "31-pages.pdf": "pdf_page_limit_exceeded",
-            "over-20MiB.pdf": "file_size_exceeded",
+            "xxe.xml": "unsafe_xml",
+            "malformed.xml": "corrupt_file",
+            "empty.pdf": "empty_file",
+            "fake.pdf": "corrupt_file",
+            "password.pdf": "password_protected",
+            "31-pages.pdf": "too_many_pages",
+            "over-20MiB.pdf": "file_too_large",
         }
         record(
             f"unsafe/{path.name}",
