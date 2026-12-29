@@ -23,6 +23,11 @@ The acceptance profile must be aligned with the THTAX repository's current input
 
 The THTAX repository is the source of truth for limits and runtime behavior. If its contract changes, update this specification and the THTAX profile together. Do not silently assume that an unverified XML structure is an official tax XML schema.
 
+
+The current THTAX upload contract accepts `.pdf`, `.jpg`, `.jpeg`, `.png` and `.xml`; the maximum file size is 20 MiB and the maximum PDF length is 30 pages. The boundary is inclusive: exactly 20 MiB and exactly 30 pages are within the configured limits; 20 MiB + 1 byte and 31 pages must be rejected. The acceptance pack records these values in its manifest. Current upload/safety error labels include `empty_file`, `file_too_large`, `unsupported_format`, `too_many_pages`, `password_protected`, `corrupt_file` and `unsafe_xml`. Keep these expected codes synchronized with the THTAX safety implementation.
+
+The current XML mapping identifier is `tct-hdon-v1`. This identifies the parser mapping used by the test profile; it does not certify the XML as an official, legally verified tax schema.
+
 ## 3. Required scenario matrix
 
 | Dimension | Required sample cases | Expected label |
