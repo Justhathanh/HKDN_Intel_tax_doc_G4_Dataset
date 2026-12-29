@@ -38,6 +38,8 @@ CASE_DOCUMENT_TYPES = {
     "pdf_digital": "vat_invoice",
     "pdf_scan": "vat_invoice",
     "image_blur": "vat_invoice",
+    "image_png": "vat_invoice",
+    "boundary_valid": "vat_invoice",
     "related_pair": "vat_invoice",
     "duplicate": "vat_invoice",
     "wrong_entity": "vat_invoice",
@@ -53,6 +55,8 @@ CASE_TRIAGE = {
     "pdf_digital": "ACCEPT",
     "pdf_scan": "ACCEPT",
     "image_blur": "ACCEPT",
+    "image_png": "ACCEPT",
+    "boundary_valid": "ACCEPT",
     "related_pair": "ACCEPT",
     "duplicate": "DUPLICATE",
     "wrong_entity": "NEEDS_RESUBMISSION",
@@ -272,6 +276,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
                 write_bundle(inv, bundle)
                 for source, rel, case in (
                         ("invoice_scan.pdf", f"scan/{direction}-{i + 1:03d}.pdf", "pdf_scan"),
+                        ("images/page-001.png", f"image/{direction}-{i + 1:03d}.png", "image_png"),
                         ("images/page-001_blur.jpg", f"image/{direction}-{i + 1:03d}.jpg", "image_blur")):
                     shutil.copy(bundle / source, path_of(rel))
                     record(rel, case, "extract", inv, direction, "A")
@@ -384,7 +389,40 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
         for _ in range(31):
             doc.new_page()
         doc.save(path_of("unsafe/31-pages.pdf"))
-    path_of("unsafe/over-20MiB.pdf").write_bytes(b"%PDF-1.4\n" + b"0" * (20 * 1024 * 1024 + 1))
+    # Exercise exact input limits and just-over-limit cases with valid invoice content.
+    boundary_invoice = invoice_for(company, "incoming", next(next_seed))
+    with tempfile.TemporaryDirectory() as boundary_tmp:
+        boundary_source = Path(boundary_tmp) / "boundary-source.pdf"
+        export_pdf(boundary_invoice, boundary_source)
+        size_limit = 20 * 1024 * 1024
+        source_bytes = boundary_source.read_bytes()
+        if len(source_bytes) >= size_limit:
+            raise RuntimeError("Rendered boundary PDF is unexpectedly larger than 20 MiB")
+        exact_size_pdf = source_bytes + (b" " * (size_limit - len(source_bytes)))
+        path_of("boundary/size-20MiB.pdf").write_bytes(exact_size_pdf)
+        record(
+            "boundary/size-20MiB.pdf",
+            "boundary_valid",
+            "extract",
+            boundary_invoice,
+            "incoming",
+            "A-20MiB",
+        )
+
+        with pymupdf.open(boundary_source) as source, pymupdf.open() as thirty_pages:
+            for _ in range(30):
+                thirty_pages.insert_pdf(source, from_page=0, to_page=0)
+            thirty_pages.save(path_of("boundary/pages-30.pdf"))
+        record(
+            "boundary/pages-30.pdf",
+            "boundary_valid",
+            "extract",
+            boundary_invoice,
+            "incoming",
+            "A-30-pages",
+        )
+
+    path_of("unsafe/over-20MiB.pdf").write_bytes(exact_size_pdf + b" ")
     for path in sorted((files / "unsafe").iterdir()):
         record(f"unsafe/{path.name}", "unsafe", "reject_or_quarantine")
 
