@@ -74,6 +74,13 @@ INVALID_TRIAGE = {
     "negative_qty": "INVALID",
 }
 
+XML_EXTRACTABLE_FIELDS = {
+    "invoice_form", "invoice_series", "invoice_number", "issue_date",
+    "seller_name", "seller_tax_id", "seller_address",
+    "buyer_name", "buyer_tax_id", "buyer_address", "currency",
+    "net_total", "tax_total", "gross_total",
+}
+
 
 def invoice_for(company: dict, direction: str, seed: int):
     inv = create_sample_invoice(seed, scenario="valid")
@@ -220,9 +227,19 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
         expected_error: str = "",
         duplicate_of: str = "",
         scenario_id: str = "",
+        available_fields: set[str] | None = None,
     ):
         observed_values = truth(inv) if inv else {}
         expected_values = ground_truth if ground_truth is not None else observed_values
+        if available_fields is not None:
+            observed_values = {
+                key: value for key, value in observed_values.items()
+                if key in available_fields
+            }
+            expected_values = {
+                key: value for key, value in expected_values.items()
+                if key in available_fields
+            }
         if case.startswith("business_invalid_"):
             error_kind = case.removeprefix("business_invalid_")
             document_type = "vat_invoice"
@@ -263,7 +280,10 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
                 inv = invoice_for(company, direction, next(next_seed))
                 rel = f"xml/{direction}-{i + 1:03d}.xml"
                 path_of(rel).write_bytes(hdon_xml(inv))
-                record(rel, "xml", "extract", inv, direction, "tct-hdon-v1")
+                record(
+                    rel, "xml", "extract", inv, direction, "tct-hdon-v1",
+                    available_fields=XML_EXTRACTABLE_FIELDS,
+                )
 
                 for layout in ("A", "B"):
                     inv = invoice_for(company, direction, next(next_seed))
@@ -315,44 +335,57 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
                 scenario_id=scenario_id,
             )
 
-            xml_rel = f"business-invalid/{error_kind}-{direction}.xml"
-            path_of(xml_rel).write_bytes(hdon_xml(mutated))
-            record(
-                xml_rel,
-                f"business_invalid_{error_kind}",
-                "needs_review",
-                mutated,
-                direction,
-                "thtax-synthetic-internal-v1",
-                ground_truth=expected_values,
-                expected_error=error_kind,
-                scenario_id=scenario_id,
-            )
+            if error_kind == "invalid_tax_code":
+                xml_rel = f"business-invalid/{error_kind}-{direction}.xml"
+                path_of(xml_rel).write_bytes(hdon_xml(mutated))
+                record(
+                    xml_rel,
+                    f"business_invalid_{error_kind}",
+                    "needs_review",
+                    mutated,
+                    direction,
+                    "tct-hdon-v1",
+                    ground_truth=expected_values,
+                    expected_error=error_kind,
+                    scenario_id=scenario_id,
+                    available_fields=XML_EXTRACTABLE_FIELDS,
+                )
 
     # Cặp XML + PDF của cùng một hóa đơn (ING 06)
     inv = invoice_for(company, "incoming", next(next_seed))
     path_of("pair/pair.xml").write_bytes(hdon_xml(inv))
     export_pdf(inv, path_of("pair/pair.pdf"))
-    for rel in ("pair/pair.xml", "pair/pair.pdf"):
-        record(
-            rel, "related_pair", "one_canonical_record", inv, "incoming",
-            scenario_id="PAIR-001",
-        )
+    record(
+        "pair/pair.xml", "related_pair", "one_canonical_record", inv, "incoming",
+        scenario_id="PAIR-001",
+        available_fields=XML_EXTRACTABLE_FIELDS,
+    )
+    record(
+        "pair/pair.pdf", "related_pair", "one_canonical_record", inv, "incoming",
+        scenario_id="PAIR-001",
+    )
 
     shutil.copy(files / "xml/incoming-001.xml", path_of("duplicate/same-bytes.xml"))
     record(
         "duplicate/same-bytes.xml",
         "duplicate",
         "duplicate",
+        inv=invoice_for(company, "incoming", seed * 1000),
         duplicate_of="xml/incoming-001.xml",
         scenario_id="DUPLICATE-001",
+        available_fields=XML_EXTRACTABLE_FIELDS,
     )
 
     other = dict(company, tax_code=OTHER_TAX_IDS[0], legal_name="CÔNG TY KHÁC (GIẢ LẬP)")
     inv = invoice_for(other, "incoming", next(next_seed))
     inv.seller.tax_code = OTHER_TAX_IDS[1]
     path_of("entity/wrong-entity.xml").write_bytes(hdon_xml(inv))
-    record("entity/wrong-entity.xml", "wrong_entity", "reject_or_flag", inv)
+    record(
+        "entity/wrong-entity.xml", "wrong_entity", "reject_or_flag", inv,
+        expected_error="entity_mismatch",
+        scenario_id="ENTITY-MISMATCH-001",
+        available_fields=XML_EXTRACTABLE_FIELDS,
+    )
 
     for doc_layout in ("A", "B"):
         for i in range(count):
@@ -424,7 +457,22 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
 
     path_of("unsafe/over-20MiB.pdf").write_bytes(exact_size_pdf + b" ")
     for path in sorted((files / "unsafe").iterdir()):
-        record(f"unsafe/{path.name}", "unsafe", "reject_or_quarantine")
+        unsafe_error_codes = {
+            "xxe.xml": "xml_unsafe",
+            "malformed.xml": "xml_malformed",
+            "empty.pdf": "pdf_empty",
+            "fake.pdf": "pdf_invalid",
+            "password.pdf": "pdf_encrypted",
+            "31-pages.pdf": "pdf_page_limit_exceeded",
+            "over-20MiB.pdf": "file_size_exceeded",
+        }
+        record(
+            f"unsafe/{path.name}",
+            "unsafe",
+            "reject_or_quarantine",
+            expected_error=unsafe_error_codes.get(path.name, "invalid_input"),
+            scenario_id=f"UNSAFE-{path.stem}",
+        )
 
     with open(out / "expected.csv", "w", newline="", encoding="utf-8-sig") as handle:
         writer = csv.DictWriter(handle, fieldnames=COLUMNS)
@@ -540,9 +588,8 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
             continue
         if row.get("expected") == "extract":
             required = (
-                "invoice_form", "invoice_series", "invoice_number",
-                "issue_date", "seller_name", "seller_tax_id",
-                "buyer_name", "gross_total", "line_items_json",
+                "invoice_series", "invoice_number", "issue_date",
+                "seller_tax_id", "gross_total",
             )
             missing_fields = [key for key in required if not expected_values.get(key)]
             if missing_fields:
