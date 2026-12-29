@@ -10,7 +10,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import pymupdf
 from reportlab.lib.pagesizes import A4
@@ -554,14 +554,29 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
     file_paths = [row.get("file", "") for row in rows]
     sample_ids = [row.get("sample_id", "") for row in rows]
     root = (pack_dir / "files").resolve()
-    safe_paths = all(
-        rel
-        and not Path(rel).is_absolute()
-        and ".." not in Path(rel).parts
-        and (root / rel).resolve().is_relative_to(root)
-        for rel in file_paths
+    safe_file_paths: dict[str, Path] = {}
+    unsafe_paths = []
+    for rel in file_paths:
+        posix_path = PurePosixPath(rel.replace("\\", "/"))
+        windows_path = PureWindowsPath(rel)
+        candidate = (root / Path(*posix_path.parts)).resolve()
+        is_safe = (
+            bool(rel)
+            and not posix_path.is_absolute()
+            and not windows_path.is_absolute()
+            and not windows_path.drive
+            and ".." not in posix_path.parts
+            and candidate.is_relative_to(root)
+        )
+        if is_safe:
+            safe_file_paths[rel] = candidate
+        else:
+            unsafe_paths.append(rel)
+    add(
+        "safe_relative_paths",
+        not unsafe_paths,
+        f"Unsafe paths: {unsafe_paths[:10]}",
     )
-    add("safe_relative_paths", safe_paths, "All sample paths remain inside files/.")
     add("unique_sample_ids", len(sample_ids) == len(set(sample_ids)) and all(sample_ids),
         f"{len(sample_ids)} rows; {len(set(sample_ids))} unique IDs.")
     add("unique_sample_paths", len(file_paths) == len(set(file_paths)) and all(file_paths),
@@ -571,21 +586,30 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
     add("manifest_coverage", set(file_paths) == set(manifest_files),
         f"CSV rows={len(file_paths)}; manifest files={len(manifest_files)}.")
 
-    missing = [rel for rel in file_paths if not (root / rel).is_file()]
-    add("all_files_exist", not missing, f"Missing files: {missing[:10]}")
+    missing = [
+        rel for rel, sample_path in safe_file_paths.items()
+        if not sample_path.is_file()
+    ]
+    add("all_files_exist", not missing and not unsafe_paths, f"Missing files: {missing[:10]}")
 
     hash_mismatches = []
-    for rel in file_paths:
-        sample_path = root / rel
+    actual_hashes: dict[str, str] = {}
+    for rel, sample_path in safe_file_paths.items():
         if sample_path.is_file():
             actual = hashlib.sha256(sample_path.read_bytes()).hexdigest()
+            actual_hashes[rel] = actual
             if manifest_files.get(rel) != actual:
                 hash_mismatches.append(rel)
-    add("sha256_integrity", not hash_mismatches, f"Hash mismatches: {hash_mismatches[:10]}")
+    add(
+        "sha256_integrity",
+        not hash_mismatches and not unsafe_paths,
+        f"Hash mismatches: {hash_mismatches[:10]}",
+    )
 
     invalid_gt = []
     missing_critical = []
     invalid_duplicate_links = []
+    duplicate_hash_mismatches = []
     for row in rows:
         try:
             expected_values = json.loads(row.get("ground_truth_json") or "{}")
@@ -603,8 +627,16 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
             if missing_fields:
                 missing_critical.append({"file": row.get("file"), "fields": missing_fields})
         duplicate_of = row.get("duplicate_of", "")
-        if duplicate_of and duplicate_of not in file_paths:
-            invalid_duplicate_links.append(row.get("file", ""))
+        sample_path = row.get("file", "")
+        if duplicate_of:
+            if duplicate_of not in file_paths:
+                invalid_duplicate_links.append(sample_path)
+            elif (
+                sample_path in manifest_files
+                and duplicate_of in manifest_files
+                and manifest_files[sample_path] != manifest_files[duplicate_of]
+            ):
+                duplicate_hash_mismatches.append(sample_path)
     add("ground_truth_json_valid", not invalid_gt, f"Invalid Ground Truth rows: {invalid_gt[:10]}")
     expected_file = manifest.get("expected_file", {})
     expected_hash = expected_file.get("sha256")
@@ -616,6 +648,11 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
         f"Rows missing critical expected values: {missing_critical[:10]}")
     add("duplicate_references_resolve", not invalid_duplicate_links,
         f"Unresolved duplicate references: {invalid_duplicate_links[:10]}")
+    add("duplicate_content_matches_source", not duplicate_hash_mismatches,
+        f"Duplicate files with different hashes: {duplicate_hash_mismatches[:10]}")
+    pair_rows = [row for row in rows if row.get("scenario_id") == "PAIR-001"]
+    add("related_pair_coverage", len(pair_rows) == 2,
+        f"PAIR-001 contains {len(pair_rows)} artifacts; expected 2.")
 
     if upload_archive is None:
         upload_archive = pack_dir.parent / f"{pack_dir.name}-upload.zip"
