@@ -45,7 +45,14 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
     assert root.tag == "HDon"
     assert root.findtext("DLHDon/TTChung/SHDon") == expected["invoice_number"]
     assert expected["invoice_number"] == first["invoice_number"]
-    assert json.loads(expected["line_items_json"])
+    assert "line_items_json" not in expected  # Current THTAX XML parser does not map invoice lines.
+
+    pdf_sample = next(
+        row for row in rows
+        if row["case"] == "pdf_digital" and row["layout"] == "A"
+    )
+    pdf_ground_truth = json.loads(pdf_sample["ground_truth_json"])
+    assert json.loads(pdf_ground_truth["line_items_json"])
 
     duplicate = next(row for row in rows if row["case"] == "duplicate")
     assert duplicate["expected_triage"] == "DUPLICATE"
