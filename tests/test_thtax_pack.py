@@ -1,19 +1,87 @@
 import csv
+import json
+import zipfile
 import xml.etree.ElementTree as ET
 
-from dataset_generator.thtax_pack import build_pack
-
-COMPANY = {"id": "t", "legal_name": "CÔNG TY THỬ (GIẢ LẬP)", "tax_code": "9911112222", "address": "Số 1"}
+from dataset_generator.thtax_pack import build_pack, validate_pack
 
 
-def test_pack_matches_expected_and_upload_has_no_answers(tmp_path):
+COMPANY = {
+    "id": "t",
+    "legal_name": "CÔNG TY THỬ (GIẢ LẬP)",
+    "tax_code": "9911112222",
+    "address": "Số 1",
+}
+
+
+def read_expected(pack_dir):
+    with (pack_dir / "expected.csv").open("r", newline="", encoding="utf-8-sig") as handle:
+        return list(csv.DictReader(handle))
+
+
+def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
     out = build_pack(COMPANY, tmp_path, count=2, seed=7)
-    rows = list(csv.DictReader(open(out / "expected.csv", encoding="utf-8-sig")))
-    assert all((out / "files" / r["file"]).exists() for r in rows)
-    first = next(r for r in rows if r["case"] == "xml")
+    rows = read_expected(out)
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+
+    assert len(rows) == manifest["sample_count"]
+    assert len({row["sample_id"] for row in rows}) == len(rows)
+    assert {row["file"] for row in rows} == set(manifest["files"])
+    assert all((out / "files" / row["file"]).is_file() for row in rows)
+
+    first = next(row for row in rows if row["case"] == "xml")
     root = ET.parse(out / "files" / first["file"]).getroot()
+    expected = json.loads(first["ground_truth_json"])
     assert root.tag == "HDon"
-    assert root.findtext("DLHDon/TTChung/SHDon") == first["invoice_number"]
-    import zipfile
-    names = zipfile.ZipFile(tmp_path / f"{out.name}-upload.zip").namelist()
-    assert "expected.csv" not in names and len(names) == len(rows)
+    assert root.findtext("DLHDon/TTChung/SHDon") == expected["invoice_number"]
+    assert expected["invoice_number"] == first["invoice_number"]
+    assert json.loads(expected["line_items_json"])
+
+    duplicate = next(row for row in rows if row["case"] == "duplicate")
+    assert duplicate["expected_triage"] == "DUPLICATE"
+    assert duplicate["duplicate_of"] == "xml/incoming-001.xml"
+
+    invalid_rows = [row for row in rows if row["case"].startswith("business_invalid_")]
+    assert {row["expected_error"] for row in invalid_rows} == {
+        "invalid_tax_code",
+        "invalid_vat_rate",
+        "missing_buyer_name",
+        "negative_qty",
+    }
+    assert all(row["scenario_id"] for row in invalid_rows)
+    invalid_tax = next(row for row in invalid_rows if row["expected_error"] == "invalid_tax_code")
+    expected_values = json.loads(invalid_tax["ground_truth_json"])
+    observed_values = json.loads(invalid_tax["observed_values_json"])
+    intentional_errors = json.loads(invalid_tax["intentional_errors_json"])
+    assert expected_values["seller_tax_id"] != observed_values["seller_tax_id"]
+    assert "seller_tax_id" in intentional_errors
+
+    report = validate_pack(out)
+    saved_report = json.loads((out / "validation_report.json").read_text(encoding="utf-8"))
+    assert report["status"] == "passed"
+    assert saved_report["status"] == "passed"
+    assert saved_report["checks_failed"] == 0
+
+    upload = tmp_path / f"{out.name}-upload.zip"
+    with zipfile.ZipFile(upload) as archive:
+        names = set(archive.namelist())
+    assert names == {row["file"] for row in rows}
+    assert "expected.csv" not in names
+    assert "manifest.json" not in names
+    assert "validation_report.json" not in names
+    assert not any(name.endswith("ground_truth.json") for name in names)
+
+    full_archive = out.with_suffix(".zip")
+    with zipfile.ZipFile(full_archive) as archive:
+        full_names = set(archive.namelist())
+    assert {"expected.csv", "manifest.json", "validation_report.json"}.issubset(full_names)
+
+
+def test_same_seed_reproduces_expected_values(tmp_path):
+    out = build_pack(COMPANY, tmp_path, count=2, seed=17)
+    first_expected = (out / "expected.csv").read_bytes()
+
+    build_pack(COMPANY, tmp_path, count=2, seed=17)
+    second_expected = (out / "expected.csv").read_bytes()
+
+    assert first_expected == second_expected
