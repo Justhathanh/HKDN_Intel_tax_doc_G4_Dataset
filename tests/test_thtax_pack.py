@@ -1,6 +1,7 @@
 import csv
 import json
 import zipfile
+import pymupdf
 import xml.etree.ElementTree as ET
 
 from dataset_generator.thtax_pack import build_pack, validate_pack
@@ -28,6 +29,15 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
     assert len({row["sample_id"] for row in rows}) == len(rows)
     assert {row["file"] for row in rows} == set(manifest["files"])
     assert all((out / "files" / row["file"]).is_file() for row in rows)
+
+    assert (out / "files" / "image/incoming-001.png").is_file()
+    assert (out / "files" / "image/incoming-001.jpg").is_file()
+    assert (out / "files" / "boundary/size-20MiB.pdf").stat().st_size == 20 * 1024 * 1024
+    assert (out / "files" / "unsafe/over-20MiB.pdf").stat().st_size == 20 * 1024 * 1024 + 1
+    with pymupdf.open(out / "files" / "boundary/pages-30.pdf") as boundary_pdf:
+        assert boundary_pdf.page_count == 30
+    with pymupdf.open(out / "files" / "unsafe/31-pages.pdf") as overlong_pdf:
+        assert overlong_pdf.page_count == 31
 
     first = next(row for row in rows if row["case"] == "xml")
     root = ET.parse(out / "files" / first["file"]).getroot()
