@@ -27,6 +27,13 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
 
     assert len(rows) == manifest["sample_count"]
     assert len({row["sample_id"] for row in rows}) == len(rows)
+    assert manifest["input_contract"] == {
+        "extensions": ["pdf", "jpg", "jpeg", "png", "xml"],
+        "max_file_bytes": 20 * 1024 * 1024,
+        "max_pdf_pages": 30,
+        "xml_mapping_version": "tct-hdon-v1",
+        "xml_schema_legally_verified": False,
+    }
     assert {row["file"] for row in rows} == set(manifest["files"])
     assert all((out / "files" / row["file"]).is_file() for row in rows)
 
