@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+from collections import Counter
 import shutil
 import tempfile
 import xml.etree.ElementTree as ET
@@ -17,14 +18,56 @@ from reportlab.pdfgen import canvas
 
 from .exporters import _register_fonts, export_pdf, write_bundle
 from .extended_docs import create_extended_document, render_extended_pdf
-from .factory import create_sample_invoice
+from .factory import create_sample_invoice, mutate_invoice
 from .model import Party
 
 WATERMARK = "DỮ LIỆU GIẢ LẬP - KHÔNG CÓ GIÁ TRỊ PHÁP LÝ"
 OTHER_TAX_IDS = ("9977777777", "9988888888")
-COLUMNS = ["file", "case", "expected", "direction", "layout", "invoice_form", "invoice_series",
-           "invoice_number", "issue_date", "seller_tax_id", "buyer_tax_id", "currency",
-           "net_total", "tax_total", "gross_total"]
+COLUMNS = [
+    "sample_id", "file", "case", "expected", "expected_document_type",
+    "expected_triage", "expected_error", "duplicate_of", "scenario_id",
+    "ground_truth_json", "observed_values_json", "intentional_errors_json",
+    "direction", "layout", "invoice_form", "invoice_series", "invoice_number",
+    "issue_date", "seller_tax_id", "buyer_tax_id", "currency",
+    "net_total", "tax_total", "gross_total",
+]
+
+CASE_DOCUMENT_TYPES = {
+    "xml": "vat_invoice",
+    "pdf_digital": "vat_invoice",
+    "pdf_scan": "vat_invoice",
+    "image_blur": "vat_invoice",
+    "related_pair": "vat_invoice",
+    "duplicate": "vat_invoice",
+    "wrong_entity": "vat_invoice",
+    "submission_receipt": "submission_receipt",
+    "tax_notice": "tax_notice",
+    "unknown": "unknown",
+    "mixed_pack": "mixed_document",
+    "unsafe": "invalid_input",
+}
+
+CASE_TRIAGE = {
+    "xml": "ACCEPT",
+    "pdf_digital": "ACCEPT",
+    "pdf_scan": "ACCEPT",
+    "image_blur": "ACCEPT",
+    "related_pair": "ACCEPT",
+    "duplicate": "DUPLICATE",
+    "wrong_entity": "NEEDS_RESUBMISSION",
+    "submission_receipt": "IRRELEVANT",
+    "tax_notice": "IRRELEVANT",
+    "unknown": "IRRELEVANT",
+    "mixed_pack": "NEEDS_RESUBMISSION",
+    "unsafe": "INVALID",
+}
+
+INVALID_TRIAGE = {
+    "invalid_tax_code": "INVALID",
+    "invalid_vat_rate": "INVALID",
+    "missing_buyer_name": "NEEDS_RESUBMISSION",
+    "negative_qty": "INVALID",
+}
 
 
 def invoice_for(company: dict, direction: str, seed: int):
@@ -132,9 +175,51 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
         path.parent.mkdir(parents=True, exist_ok=True)
         return path
 
-    def record(rel: str, case: str, expected: str, inv=None, direction="", layout=""):
-        rows.append({"file": rel, "case": case, "expected": expected, "direction": direction, "layout": layout,
-                     **(truth(inv) if inv else {})})
+    def record(
+        rel: str,
+        case: str,
+        expected: str,
+        inv=None,
+        direction="",
+        layout="",
+        ground_truth: dict | None = None,
+        expected_error: str = "",
+        duplicate_of: str = "",
+        scenario_id: str = "",
+    ):
+        observed_values = truth(inv) if inv else {}
+        expected_values = ground_truth if ground_truth is not None else observed_values
+        if case.startswith("business_invalid_"):
+            error_kind = case.removeprefix("business_invalid_")
+            document_type = "vat_invoice"
+            expected_triage = INVALID_TRIAGE.get(error_kind, "NEEDS_RESUBMISSION")
+            expected_error = expected_error or error_kind
+        else:
+            document_type = CASE_DOCUMENT_TYPES.get(case, "unknown")
+            expected_triage = CASE_TRIAGE.get(case, "NEEDS_RESUBMISSION")
+
+        differences = {
+            key: {"expected": expected_values.get(key), "observed": observed_values.get(key)}
+            for key in sorted(set(expected_values) | set(observed_values))
+            if expected_values.get(key) != observed_values.get(key)
+        }
+        rows.append({
+            "sample_id": f"SAMPLE-{len(rows) + 1:05d}",
+            "file": rel,
+            "case": case,
+            "expected": expected,
+            "expected_document_type": document_type,
+            "expected_triage": expected_triage,
+            "expected_error": expected_error,
+            "duplicate_of": duplicate_of,
+            "scenario_id": scenario_id,
+            "ground_truth_json": json.dumps(expected_values, ensure_ascii=False, sort_keys=True),
+            "observed_values_json": json.dumps(observed_values, ensure_ascii=False, sort_keys=True),
+            "intentional_errors_json": json.dumps(differences, ensure_ascii=False, sort_keys=True),
+            "direction": direction,
+            "layout": layout,
+            **expected_values,
+        })
 
     next_seed = iter(range(seed * 1000, seed * 1000 + 100_000))
     with tempfile.TemporaryDirectory() as tmp:
@@ -161,15 +246,72 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
                     shutil.copy(bundle / source, path_of(rel))
                     record(rel, case, "extract", inv, direction, "A")
 
+    # Controlled business-invalid examples retain the original values as Ground Truth.
+    # The rendered input contains exactly the named mutation.
+    invalid_kinds = (
+        "invalid_tax_code",
+        "invalid_vat_rate",
+        "missing_buyer_name",
+        "negative_qty",
+    )
+    for direction in ("incoming", "outgoing"):
+        for error_kind in invalid_kinds:
+            current_seed = next(next_seed)
+            original = invoice_for(company, direction, current_seed)
+            expected_values = truth(original)
+            mutated = mutate_invoice(
+                original,
+                seed=current_seed + 1,
+                error_kind=error_kind,
+            )
+            scenario_id = f"invalid-{error_kind}-{direction}-{current_seed}"
+
+            pdf_rel = f"business-invalid/{error_kind}-{direction}.pdf"
+            export_pdf(mutated, path_of(pdf_rel))
+            record(
+                pdf_rel,
+                f"business_invalid_{error_kind}",
+                "needs_review",
+                mutated,
+                direction,
+                "A",
+                ground_truth=expected_values,
+                expected_error=error_kind,
+                scenario_id=scenario_id,
+            )
+
+            xml_rel = f"business-invalid/{error_kind}-{direction}.xml"
+            path_of(xml_rel).write_bytes(hdon_xml(mutated))
+            record(
+                xml_rel,
+                f"business_invalid_{error_kind}",
+                "needs_review",
+                mutated,
+                direction,
+                "thtax-synthetic-internal-v1",
+                ground_truth=expected_values,
+                expected_error=error_kind,
+                scenario_id=scenario_id,
+            )
+
     # Cặp XML + PDF của cùng một hóa đơn (ING 06)
     inv = invoice_for(company, "incoming", next(next_seed))
     path_of("pair/pair.xml").write_bytes(hdon_xml(inv))
     export_pdf(inv, path_of("pair/pair.pdf"))
     for rel in ("pair/pair.xml", "pair/pair.pdf"):
-        record(rel, "related_pair", "one_canonical_record", inv, "incoming")
+        record(
+            rel, "related_pair", "one_canonical_record", inv, "incoming",
+            scenario_id="PAIR-001",
+        )
 
     shutil.copy(files / "xml/incoming-001.xml", path_of("duplicate/same-bytes.xml"))
-    record("duplicate/same-bytes.xml", "duplicate", "duplicate")
+    record(
+        "duplicate/same-bytes.xml",
+        "duplicate",
+        "duplicate",
+        duplicate_of="xml/incoming-001.xml",
+        scenario_id="DUPLICATE-001",
+    )
 
     other = dict(company, tax_code=OTHER_TAX_IDS[0], legal_name="CÔNG TY KHÁC (GIẢ LẬP)")
     inv = invoice_for(other, "incoming", next(next_seed))
@@ -221,12 +363,158 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
         writer.writeheader()
         writer.writerows(rows)
     hashes = {row["file"]: hashlib.sha256((files / row["file"]).read_bytes()).hexdigest() for row in rows}
+    expected_csv_sha256 = hashlib.sha256((out / "expected.csv").read_bytes()).hexdigest()
     (out / "manifest.json").write_text(json.dumps(
-        {"company_tax_code": company["tax_code"], "seed": seed, "count": count, "synthetic": True,
-         "files": hashes}, ensure_ascii=False, indent=2), encoding="utf-8")
+        {
+            "dataset_id": name,
+            "dataset_profile": "THTAX_ACCEPTANCE",
+            "profile_version": "1.0",
+            "generator_version": "0.1.0",
+            "company_tax_code": company["tax_code"],
+            "seed": seed,
+            "count_per_group": count,
+            "synthetic": True,
+            "sample_count": len(rows),
+            "case_counts": dict(Counter(row["case"] for row in rows)),
+            "expected_file": {
+                "path": "expected.csv",
+                "encoding": "utf-8-sig",
+                "sha256": expected_csv_sha256,
+            },
+            "files": hashes,
+        },
+        ensure_ascii=False,
+        indent=2,
+    ), encoding="utf-8")
 
-    with zipfile.ZipFile(out.parent / f"{name}-upload.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+    upload_archive = out.parent / f"{name}-upload.zip"
+    with zipfile.ZipFile(upload_archive, "w", zipfile.ZIP_DEFLATED) as archive:
         for row in rows:
             archive.write(files / row["file"], row["file"])
+
+    report = validate_pack(out, upload_archive=upload_archive)
+    (out / "validation_report.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    if report["status"] != "passed":
+        raise RuntimeError("THTAX acceptance dataset failed integrity validation")
+
     shutil.make_archive(str(out), "zip", root_dir=out)
     return out
+
+
+def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
+    """Validate sample coverage, Ground Truth structure, hashes and clean upload isolation."""
+    pack_dir = Path(pack_dir)
+    checks: list[dict] = []
+
+    def add(name: str, passed: bool, details: str) -> None:
+        checks.append({
+            "check": name,
+            "status": "passed" if passed else "failed",
+            "details": details,
+        })
+
+    try:
+        manifest = json.loads((pack_dir / "manifest.json").read_text(encoding="utf-8"))
+        with (pack_dir / "expected.csv").open("r", newline="", encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+    except (OSError, json.JSONDecodeError, csv.Error) as exc:
+        return {
+            "status": "failed",
+            "sample_count": 0,
+            "checks": [{"check": "load_metadata", "status": "failed", "details": str(exc)}],
+        }
+
+    file_paths = [row.get("file", "") for row in rows]
+    sample_ids = [row.get("sample_id", "") for row in rows]
+    root = (pack_dir / "files").resolve()
+    safe_paths = all(
+        rel
+        and not Path(rel).is_absolute()
+        and ".." not in Path(rel).parts
+        and (root / rel).resolve().is_relative_to(root)
+        for rel in file_paths
+    )
+    add("safe_relative_paths", safe_paths, "All sample paths remain inside files/.")
+    add("unique_sample_ids", len(sample_ids) == len(set(sample_ids)) and all(sample_ids),
+        f"{len(sample_ids)} rows; {len(set(sample_ids))} unique IDs.")
+    add("unique_sample_paths", len(file_paths) == len(set(file_paths)) and all(file_paths),
+        f"{len(file_paths)} rows; {len(set(file_paths))} unique paths.")
+
+    manifest_files = manifest.get("files", {})
+    add("manifest_coverage", set(file_paths) == set(manifest_files),
+        f"CSV rows={len(file_paths)}; manifest files={len(manifest_files)}.")
+
+    missing = [rel for rel in file_paths if not (root / rel).is_file()]
+    add("all_files_exist", not missing, f"Missing files: {missing[:10]}")
+
+    hash_mismatches = []
+    for rel in file_paths:
+        sample_path = root / rel
+        if sample_path.is_file():
+            actual = hashlib.sha256(sample_path.read_bytes()).hexdigest()
+            if manifest_files.get(rel) != actual:
+                hash_mismatches.append(rel)
+    add("sha256_integrity", not hash_mismatches, f"Hash mismatches: {hash_mismatches[:10]}")
+
+    invalid_gt = []
+    missing_critical = []
+    invalid_duplicate_links = []
+    for row in rows:
+        try:
+            expected_values = json.loads(row.get("ground_truth_json") or "{}")
+            json.loads(row.get("observed_values_json") or "{}")
+            json.loads(row.get("intentional_errors_json") or "{}")
+        except json.JSONDecodeError:
+            invalid_gt.append(row.get("file", ""))
+            continue
+        if row.get("expected") == "extract":
+            required = (
+                "invoice_form", "invoice_series", "invoice_number",
+                "issue_date", "seller_tax_id", "gross_total",
+            )
+            missing_fields = [key for key in required if not expected_values.get(key)]
+            if missing_fields:
+                missing_critical.append({"file": row.get("file"), "fields": missing_fields})
+        duplicate_of = row.get("duplicate_of", "")
+        if duplicate_of and duplicate_of not in file_paths:
+            invalid_duplicate_links.append(row.get("file", ""))
+    add("ground_truth_json_valid", not invalid_gt, f"Invalid Ground Truth rows: {invalid_gt[:10]}")
+    add("critical_field_ground_truth", not missing_critical,
+        f"Rows missing critical expected values: {missing_critical[:10]}")
+    add("duplicate_references_resolve", not invalid_duplicate_links,
+        f"Unresolved duplicate references: {invalid_duplicate_links[:10]}")
+
+    if upload_archive is None:
+        upload_archive = pack_dir.parent / f"{pack_dir.name}-upload.zip"
+    upload_errors = []
+    try:
+        with zipfile.ZipFile(upload_archive) as archive:
+            upload_names = archive.namelist()
+            expected_names = set(file_paths)
+            if len(upload_names) != len(set(upload_names)):
+                upload_errors.append("duplicate archive paths")
+            if set(upload_names) != expected_names:
+                upload_errors.append("archive contents differ from sample index")
+            forbidden = {
+                "expected.csv", "manifest.json", "validation_report.json",
+                "canonical.json", "ground_truth.json",
+            }
+            leaked = sorted(name for name in upload_names if Path(name).name in forbidden)
+            if leaked:
+                upload_errors.append(f"label leakage: {leaked}")
+    except (OSError, zipfile.BadZipFile) as exc:
+        upload_errors.append(str(exc))
+    add("clean_upload_archive", not upload_errors,
+        "; ".join(upload_errors) or "Only indexed input files are present.")
+
+    return {
+        "status": "passed" if all(check["status"] == "passed" for check in checks) else "failed",
+        "sample_count": len(rows),
+        "case_counts": dict(Counter(row.get("case", "") for row in rows)),
+        "checks_passed": sum(check["status"] == "passed" for check in checks),
+        "checks_failed": sum(check["status"] == "failed" for check in checks),
+        "checks": checks,
+    }
