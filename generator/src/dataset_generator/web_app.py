@@ -226,6 +226,7 @@ def render_generate_tab(active: list[dict]) -> None:
             ),
         )
 
+        counts_by_type: dict[str, int] = {}
         for type_key in selected_types:
             spec = DOCUMENT_TYPE_REGISTRY[type_key]
 
@@ -235,6 +236,14 @@ def render_generate_tab(active: list[dict]) -> None:
                     f"Trạng thái: {spec.status} · "
                     f"{'Core/MVP' if spec.in_mvp else 'Extended'}"
                 )
+                counts_by_type[type_key] = int(st.number_input(
+                    "Số chứng từ hợp lệ",
+                    min_value=1,
+                    max_value=500,
+                    value=10,
+                    step=1,
+                    key=f"count-{type_key}",
+                ))
 
         adjustment_original_type = "vat_invoice"
         if "adjustment_invoice" in selected_types:
@@ -266,18 +275,9 @@ def render_generate_tab(active: list[dict]) -> None:
     st.divider()
     st.subheader("3. Cấu hình Batch")
 
-    col1, col2, col3 = st.columns(3)
+    col1, col2 = st.columns(2)
 
     with col1:
-        count = st.number_input(
-            "Số chứng từ hợp lệ cho mỗi loại",
-            min_value=1,
-            max_value=500,
-            value=10,
-            step=1,
-        )
-
-    with col2:
         seed = st.number_input(
             "Seed",
             min_value=1,
@@ -302,16 +302,17 @@ def render_generate_tab(active: list[dict]) -> None:
         )
 
     st.caption(
-        "Bộ dữ liệu lỗi gồm lỗi nghiệp vụ và file hỏng. "
-        "Không trộn các mẫu lỗi vào tập đánh giá OCR sạch."
+        "Bộ dữ liệu lỗi hiện hỗ trợ VAT Invoice. "
+        "Không trộn mẫu lỗi vào tập đánh giá dữ liệu hợp lệ."
     )
 
     if selected_types:
-        requested_total = len(selected_types) * int(count)
+        requested_total = sum(counts_by_type.values())
         scenario_originals = sum(
-            1 for key in selected_types
+            counts_by_type[key]
+            for key in selected_types
             if key in {"adjustment_invoice", "replacement_invoice"}
-        ) * int(count)
+        )
         total = requested_total + scenario_originals
         st.info(
             f"Dự kiến tạo {total} chứng từ gốc/liên kết "
@@ -335,11 +336,12 @@ def render_generate_tab(active: list[dict]) -> None:
                     company=selected,
                     document_types=selected_types,
                     direction=direction,
-                    count_per_type=int(count),
+                    count_per_type=max(counts_by_type.values()),
                     seed=int(seed),
                     include_negative=include_negative,
                     allow_unverified=allow_unverified,
                     adjustment_original_type=adjustment_original_type,
+                    counts_by_type=counts_by_type,
                 )
 
                 st.success("Đã tạo dataset.")
@@ -674,11 +676,11 @@ def main() -> None:
         layout="wide",
     )
 
-    st.title("THTAX Dataset Studio")
+    st.title("Synthetic Invoice & Document Dataset Studio")
 
     st.caption(
-        "Quản lý công ty mẫu · Sinh nhiều loại chứng từ giả lập "
-        "· Chuẩn bị dữ liệu kiểm thử OCR"
+        "Tạo, kiểm định và quản lý bộ dữ liệu hóa đơn/chứng từ giả lập "
+        "cho nhiều dự án và quy trình kiểm thử."
     )
 
     st.warning(
@@ -695,8 +697,8 @@ def main() -> None:
 
     tab_pack, tab_generate, tab_companies, tab_output = st.tabs(
         [
-            "Bộ kiểm thử THTax",
-            "Tạo dữ liệu",
+            "THTAX Acceptance",
+            "General Dataset",
             "Quản lý công ty",
             "Kho dữ liệu",
         ]
