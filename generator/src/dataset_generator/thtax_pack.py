@@ -28,8 +28,9 @@ COLUMNS = [
     "expected_triage", "expected_error", "duplicate_of", "scenario_id",
     "ground_truth_json", "observed_values_json", "intentional_errors_json",
     "direction", "layout", "invoice_form", "invoice_series", "invoice_number",
-    "issue_date", "seller_tax_id", "buyer_tax_id", "currency",
-    "net_total", "tax_total", "gross_total",
+    "issue_date", "seller_name", "seller_tax_id", "seller_address",
+    "buyer_name", "buyer_tax_id", "buyer_address", "currency",
+    "line_items_json", "vat_rates_json", "net_total", "tax_total", "gross_total",
 ]
 
 CASE_DOCUMENT_TYPES = {
@@ -81,10 +82,39 @@ def invoice_for(company: dict, direction: str, seed: int):
 
 
 def truth(inv) -> dict:
-    return {"invoice_form": inv.form_number, "invoice_series": inv.series, "invoice_number": inv.invoice_number,
-            "issue_date": str(inv.issue_date), "seller_tax_id": inv.seller.tax_code,
-            "buyer_tax_id": inv.buyer.tax_code, "currency": inv.currency, "net_total": str(inv.subtotal),
-            "tax_total": str(inv.vat_total), "gross_total": str(inv.grand_total)}
+    line_items = [
+        {
+            "description": line.name,
+            "unit": line.unit,
+            "quantity": str(line.quantity),
+            "unit_price": str(line.unit_price),
+            "net_amount": str(line.amount),
+            "vat_rate": str(line.vat_rate),
+            "vat_amount": str(line.vat_amount),
+        }
+        for line in inv.lines
+    ]
+    return {
+        "invoice_form": inv.form_number,
+        "invoice_series": inv.series,
+        "invoice_number": inv.invoice_number,
+        "issue_date": str(inv.issue_date),
+        "seller_name": inv.seller.name,
+        "seller_tax_id": inv.seller.tax_code,
+        "seller_address": inv.seller.address,
+        "buyer_name": inv.buyer.name,
+        "buyer_tax_id": inv.buyer.tax_code,
+        "buyer_address": inv.buyer.address,
+        "currency": inv.currency,
+        "line_items_json": json.dumps(line_items, ensure_ascii=False, sort_keys=True),
+        "vat_rates_json": json.dumps(
+            sorted({str(line.vat_rate) for line in inv.lines}),
+            ensure_ascii=False,
+        ),
+        "net_total": str(inv.subtotal),
+        "tax_total": str(inv.vat_total),
+        "gross_total": str(inv.grand_total),
+    }
 
 
 def hdon_xml(inv) -> bytes:
@@ -473,7 +503,8 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
         if row.get("expected") == "extract":
             required = (
                 "invoice_form", "invoice_series", "invoice_number",
-                "issue_date", "seller_tax_id", "gross_total",
+                "issue_date", "seller_name", "seller_tax_id",
+                "buyer_name", "gross_total", "line_items_json",
             )
             missing_fields = [key for key in required if not expected_values.get(key)]
             if missing_fields:
@@ -482,6 +513,12 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
         if duplicate_of and duplicate_of not in file_paths:
             invalid_duplicate_links.append(row.get("file", ""))
     add("ground_truth_json_valid", not invalid_gt, f"Invalid Ground Truth rows: {invalid_gt[:10]}")
+    expected_file = manifest.get("expected_file", {})
+    expected_hash = expected_file.get("sha256")
+    actual_expected_hash = hashlib.sha256((pack_dir / "expected.csv").read_bytes()).hexdigest()
+    add("expected_csv_integrity", expected_hash == actual_expected_hash,
+        "expected.csv checksum matches manifest." if expected_hash == actual_expected_hash
+        else "expected.csv checksum does not match manifest.")
     add("critical_field_ground_truth", not missing_critical,
         f"Rows missing critical expected values: {missing_critical[:10]}")
     add("duplicate_references_resolve", not invalid_duplicate_links,
