@@ -38,6 +38,20 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
         assert boundary_pdf.page_count == 30
     with pymupdf.open(out / "files" / "unsafe/31-pages.pdf") as overlong_pdf:
         assert overlong_pdf.page_count == 31
+    unsafe_rows = {
+        row["file"]: row["expected_error"]
+        for row in rows
+        if row["case"] == "unsafe"
+    }
+    assert unsafe_rows == {
+        "unsafe/xxe.xml": "unsafe_xml",
+        "unsafe/malformed.xml": "corrupt_file",
+        "unsafe/empty.pdf": "empty_file",
+        "unsafe/fake.pdf": "corrupt_file",
+        "unsafe/password.pdf": "password_protected",
+        "unsafe/31-pages.pdf": "too_many_pages",
+        "unsafe/over-20MiB.pdf": "file_too_large",
+    }
 
     first = next(row for row in rows if row["case"] == "xml")
     root = ET.parse(out / "files" / first["file"]).getroot()
