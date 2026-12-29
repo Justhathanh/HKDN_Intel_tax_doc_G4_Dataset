@@ -491,6 +491,13 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
             "seed": seed,
             "count_per_group": count,
             "synthetic": True,
+            "input_contract": {
+                "extensions": ["pdf", "jpg", "jpeg", "png", "xml"],
+                "max_file_bytes": 20 * 1024 * 1024,
+                "max_pdf_pages": 30,
+                "xml_mapping_version": "tct-hdon-v1",
+                "xml_schema_legally_verified": False,
+            },
             "sample_count": len(rows),
             "case_counts": dict(Counter(row["case"] for row in rows)),
             "expected_file": {
