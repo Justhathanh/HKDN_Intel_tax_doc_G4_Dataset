@@ -278,6 +278,7 @@ def create_batch(
     include_negative: bool,
     allow_unverified: bool = False,
     adjustment_original_type: str = "vat_invoice",
+    counts_by_type: dict[str, int] | None = None,
 ) -> Path:
     if adjustment_original_type not in {"vat_invoice", "sales_invoice"}:
         raise ValueError("adjustment_original_type must be vat_invoice or sales_invoice")
@@ -285,6 +286,17 @@ def create_batch(
         raise ValueError("Select at least one document type")
     if count_per_type < 1:
         raise ValueError("count_per_type must be >= 1")
+    effective_counts = {
+        type_key: int(counts_by_type[type_key])
+        if counts_by_type is not None and type_key in counts_by_type
+        else int(count_per_type)
+        for type_key in document_types
+    }
+    if counts_by_type is not None and set(counts_by_type) != set(document_types):
+        raise ValueError("counts_by_type must contain exactly the selected document types")
+    invalid_counts = {key: value for key, value in effective_counts.items() if value < 1}
+    if invalid_counts:
+        raise ValueError(f"Each selected document type must request at least 1 sample: {invalid_counts}")
     if direction not in {"incoming", "outgoing"}:
         raise ValueError("direction must be incoming or outgoing")
 
@@ -328,7 +340,7 @@ def create_batch(
     for type_index, type_key in enumerate(document_types):
         spec = DOCUMENT_TYPE_REGISTRY[type_key]
 
-        for index in range(count_per_type):
+        for index in range(effective_counts[type_key]):
             current_seed = seed + type_index * 100_000 + index
             # Human-friendly lookup code only; collisions across files/batches are allowed.
             filename_code = secrets.randbelow(999) + 1
@@ -725,6 +737,7 @@ def create_batch(
         "seed": seed,
         "filename_code_policy": "random_001_999_human_lookup_only_collisions_allowed",
         "count_per_type": count_per_type,
+        "requested_count_by_type": effective_counts,
         "valid_count": sum(valid_count_by_type.values()),
         "valid_count_by_type": valid_count_by_type,
         "negative_count": negative_count,
