@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feature/finalize-dataset-generator
+      - feature/dataset-quality-and-acceptance-studio
 
   pull_request:
     branches:
