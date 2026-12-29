@@ -313,11 +313,15 @@ def render_generate_tab(active: list[dict]) -> None:
             for key in selected_types
             if key in {"adjustment_invoice", "replacement_invoice"}
         )
-        total = requested_total + scenario_originals
+        negative_estimate = (
+            7 if include_negative and "vat_invoice" in selected_types else 0
+        )
+        total = requested_total + scenario_originals + negative_estimate
         st.info(
-            f"Dự kiến tạo {total} chứng từ gốc/liên kết "
-            f"({requested_total} chứng từ được chọn + "
-            f"{scenario_originals} hóa đơn gốc cho scenario)."
+            f"Dự kiến tạo {total} chứng từ/file "
+            f"({requested_total} chứng từ theo cấu hình + "
+            f"{scenario_originals} hóa đơn gốc liên kết + "
+            f"{negative_estimate} mẫu lỗi)."
         )
     else:
         st.info("Hãy chọn ít nhất một loại chứng từ.")
