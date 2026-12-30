@@ -199,26 +199,49 @@ def receipt(path: Path, layout: str, company: dict, number: int, status: str) ->
     text_pdf(path, lines)
 
 
-def _document_id_for_row(row: dict) -> str:
-    """Stable folder identity shared by all representations of one logical document."""
-    rel = PurePosixPath(row["file"])
-    parts = rel.parts
-    name = rel.name
-    if row.get("case") == "mixed_pack":
-        return f"mixed-{rel.stem}"
-    if row.get("case") == "duplicate":
-        return "DUP-001"
-    if row.get("case") == "related_pair":
-        return "PAIR-001"
-    if parts[0] == "documents":
-        return parts[1]
-    if parts[0] == "business-invalid":
-        scenario = row.get("scenario_id") or rel.stem
-        token = hashlib.sha256(scenario.encode("utf-8")).hexdigest()[:10].upper()
-        return f"DOC-{token}"
-    if parts[0] in {"entity", "receipt", "notice", "unknown", "unsafe", "boundary"}:
-        return f"DOC-{row['sample_id'].removeprefix('SAMPLE-')}"
-    return f"{rel.parent.name}-{rel.stem}"
+def _document_id_map(rows: list[dict]) -> dict[str, str]:
+    """Assign semantic, collision-free IDs to logical documents, never generic DOC-* IDs."""
+    counters: Counter[str] = Counter()
+    assigned: dict[tuple[str, str], str] = {}
+    result: dict[str, str] = {}
+
+    def identity(row: dict) -> tuple[str, str]:
+        rel = PurePosixPath(row["file"])
+        parts = rel.parts
+        case = row.get("case", "")
+        if case == "duplicate":
+            return "DUP", rel.as_posix()
+        if case == "mixed_pack":
+            return "mixed", rel.as_posix()
+        if case == "related_pair":
+            return "tax_invoice", row.get("scenario_id") or rel.parent.as_posix()
+        if parts[0] == "documents":
+            return "tax_invoice", parts[1]
+        if parts[0] == "business-invalid":
+            return "tax_invoice", row.get("scenario_id") or rel.stem
+        if parts[0] == "entity":
+            return "tax_invoice", row.get("scenario_id") or rel.stem
+        if parts[0] == "receipt":
+            return "submission_receipt", rel.as_posix()
+        if parts[0] == "notice":
+            return "tax_notice", rel.as_posix()
+        if parts[0] == "unknown":
+            return "unknown_document", rel.as_posix()
+        if parts[0] == "unsafe":
+            return "invalid_input", rel.as_posix()
+        if parts[0] == "boundary":
+            return "tax_invoice", rel.as_posix()
+        return "document", rel.as_posix()
+
+    for row in rows:
+        prefix, logical_key = identity(row)
+        key = (prefix, logical_key)
+        if key not in assigned:
+            counters[prefix] += 1
+            number = counters[prefix]
+            assigned[key] = f"DUP-{number:03d}" if prefix == "DUP" else f"{prefix}{number:03d}"
+        result[row["file"]] = assigned[key]
+    return result
 
 
 def _artifact_filename(row: dict, document_id: str) -> str:
@@ -705,7 +728,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
 
     upload_archive = out.parent / f"{name}-upload.zip"
     sample_id_by_source = {row["file"]: row["sample_id"] for row in rows}
-    document_id_by_source = {row["file"]: _document_id_for_row(row) for row in rows}
+    document_id_by_source = _document_id_map(rows)
     upload_path_by_source = {
         row["file"]: f"inputs/{document_id_by_source[row['file']]}/{_artifact_filename(row, document_id_by_source[row['file']])}"
         for row in rows
