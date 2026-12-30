@@ -627,8 +627,9 @@ def create_deterministic_full_archive(batch_dir: Path) -> Path:
                                           f"{folder_name}_adjustment", f"{folder_name}_replacement"}),
             pdfs[0] if pdfs else None,
         )
-        if primary_pdf:
-            add_file(f"{public_root}/{folder_name}.pdf", primary_pdf)
+        if not primary_pdf:
+            raise ValueError(f"Document bundle has no primary PDF: {document_id}")
+        add_file(f"{public_root}/{folder_name}.pdf", primary_pdf)
         for scan_pdf in sorted(document_dir.glob("*_scan.pdf")):
             add_file(f"{public_root}/{folder_name}_scan.pdf", scan_pdf)
 
@@ -638,8 +639,9 @@ def create_deterministic_full_archive(batch_dir: Path) -> Path:
             (p for p in xml_candidates if p.stem == folder_name),
             next((p for p in xml_candidates if p.stem.endswith("_root")), None),
         )
-        if preferred_xml:
-            add_file(f"{public_root}/{folder_name}.xml", preferred_xml)
+        if not preferred_xml:
+            raise ValueError(f"Document bundle has no XML artifact: {document_id}")
+        add_file(f"{public_root}/{folder_name}.xml", preferred_xml)
 
         # Flatten page images into the document folder. The first page uses
         # the short canonical stem; subsequent pages retain their page number.
@@ -679,8 +681,8 @@ def create_deterministic_full_archive(batch_dir: Path) -> Path:
             "document_id": document_id,
             "document_type": document_type,
             "folder": f"{public_root}/",
-            "primary_pdf": f"{public_root}/{folder_name}.pdf" if primary_pdf else None,
-            "xml": f"{public_root}/{folder_name}.xml" if preferred_xml else None,
+            "primary_pdf": f"{public_root}/{folder_name}.pdf",
+            "xml": f"{public_root}/{folder_name}.xml",
             "relationship": relationship or None,
         })
 
@@ -782,6 +784,7 @@ def create_deterministic_full_archive(batch_dir: Path) -> Path:
             info = zipfile.ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o100644 << 16
+            info.filename = f"dataset/{name}"
             archive.writestr(
                 info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9
             )
