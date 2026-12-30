@@ -42,7 +42,7 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
     invoice_dir = out / "files" / "documents/vat-incoming-001"
     assert {path.name for path in invoice_dir.iterdir()} == {
         "vat-incoming-001.xml", "vat-incoming-001.pdf",
-        "vat-incoming-001_b.pdf", "vat-incoming-001_scan.pdf",
+        "vat-incoming-001-layout-b.pdf", "vat-incoming-001_scan.pdf",
         "vat-incoming-001.png", "vat-incoming-001.jpg",
     }
     modality_rows = [row for row in rows if row["file"].startswith("documents/vat-incoming-001/")]
