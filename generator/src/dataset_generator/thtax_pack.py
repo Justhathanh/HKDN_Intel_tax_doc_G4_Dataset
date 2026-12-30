@@ -210,6 +210,8 @@ def _document_id_for_row(row: dict) -> str:
         return "DUP-001"
     if row.get("case") == "related_pair":
         return "PAIR-001"
+    if row.get("case") == "pdf_digital" and row.get("layout") == "B":
+        return f"{parts[1]}-layout-b"
     if parts[0] == "documents":
         return parts[1]
     if parts[0] == "business-invalid":
@@ -270,7 +272,10 @@ def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[
                 )
                 artifact_paths[row["file"]] = rel
             else:
-                rel = f"documents/{doc_id}/{doc_id}{suffix}"
+                archive_stem = doc_id
+                if row.get("case") == "pdf_scan":
+                    archive_stem = f"{doc_id}_scan"
+                rel = f"documents/{doc_id}/{archive_stem}{suffix}"
                 target = root / rel
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(out / "files" / row["file"], target)
@@ -861,6 +866,7 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
     if upload_archive is None:
         upload_archive = pack_dir.parent / f"{pack_dir.name}-upload.zip"
     upload_errors = []
+    document_ids = {row["file"]: _document_id_for_row(row) for row in rows}
     try:
         with zipfile.ZipFile(upload_archive) as archive:
             upload_names = archive.namelist()
