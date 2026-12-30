@@ -452,16 +452,30 @@ def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[
         if naming_errors:
             raise RuntimeError(f"Full Dataset ZIP contains non-canonical document names: {naming_errors[:10]}")
 
-        for catalog in ("documents.json", "pages.json"):
+        for catalog in ("documents.json", "pages.json", "relationships.json"):
             payload = json.loads(archive.read(f"dataset/ground_truth/{catalog}").decode("utf-8"))
-            refs = (
-                [path for item in payload for path in item.get("artifacts", [])]
-                if catalog == "documents.json"
-                else [item.get("path") for item in payload if item.get("path")]
-            )
+            if catalog == "documents.json":
+                refs = [path for item in payload for path in item.get("artifacts", [])]
+            elif catalog == "pages.json":
+                refs = [item.get("path") for item in payload if item.get("path")]
+            else:
+                refs = [
+                    value
+                    for item in payload
+                    for value in (item.get("source_file"), item.get("path"))
+                    if value
+                ]
             unresolved = [path for path in refs if f"dataset/{path}" not in names]
             if unresolved:
                 raise RuntimeError(f"Ground Truth {catalog} references missing paths: {unresolved[:10]}")
+
+        for relationship_path in (name for name in names if name.endswith("/relationship.json")):
+            relationship = json.loads(archive.read(relationship_path).decode("utf-8"))
+            source_file = relationship.get("source_file")
+            if source_file and f"dataset/{source_file}" not in names:
+                raise RuntimeError(
+                    f"Relationship {relationship_path} references missing source: {source_file}"
+                )
 
 
 def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42) -> Path:
