@@ -269,16 +269,20 @@ def test_selected_core_types_export_pdf_png_xml_for_each_document(tmp_path):
             Path(row["file"]).suffix.lower()
         )
     assert len(grouped) == len(selected) * 2  # incoming + outgoing
-    assert all(formats == {".pdf", ".png", ".xml"} for formats in grouped.values())
+    assert all(formats == {".pdf", ".png", ".jpg", ".xml"} for formats in grouped.values())
 
     for folder, formats in grouped.items():
         folder_path = out / "files" / folder
         assert {path.suffix.lower() for path in folder_path.iterdir()} == formats
         pdf_path = next(folder_path.glob("*.pdf"))
         png_path = next(folder_path.glob("*.png"))
+        jpg_path = next(folder_path.glob("*.jpg"))
         xml_path = next(folder_path.glob("*.xml"))
         assert pdf_path.stat().st_size > 0
         assert png_path.stat().st_size > 0
+        assert jpg_path.stat().st_size > 0
+        assert png_path.read_bytes()[:8] == b"\\x89PNG\\r\\n\\x1a\\n"
+        assert jpg_path.read_bytes()[:2] == b"\\xff\\xd8"
         assert ET.parse(xml_path).getroot().tag == "SyntheticTaxDocument"
 
     with zipfile.ZipFile(out.with_suffix(".zip")) as archive:
@@ -289,7 +293,7 @@ def test_selected_core_types_export_pdf_png_xml_for_each_document(tmp_path):
         assert len(full_documents) == len(selected) * 2
         for document in full_documents:
             paths = document["artifacts"]
-            assert {Path(path).suffix.lower() for path in paths} == {".pdf", ".png", ".xml"}
+            assert {Path(path).suffix.lower() for path in paths} == {".pdf", ".png", ".jpg", ".xml"}
             assert all(f"dataset/{path}" in names for path in paths)
 
     with zipfile.ZipFile(tmp_path / f"{out.name}-upload.zip") as archive:
@@ -298,8 +302,8 @@ def test_selected_core_types_export_pdf_png_xml_for_each_document(tmp_path):
             item for item in manifest["samples"]
             if item["sample_id"] in {row["sample_id"] for row in selected_rows}
         ]
-        assert len(selected_uploads) == len(selected) * 2 * 3
+        assert len(selected_uploads) == len(selected) * 2 * 4
         assert all(
-            Path(item["input_path"]).suffix.lower() in {".pdf", ".png", ".xml"}
+            Path(item["input_path"]).suffix.lower() in {".pdf", ".png", ".jpg", ".xml"}
             for item in selected_uploads
         )
