@@ -10,6 +10,7 @@ import hashlib
 import json
 import mimetypes
 import random
+import re
 import shutil
 import zipfile
 from pathlib import Path
@@ -199,6 +200,21 @@ def _apply_company_to_mixed(doc: Any, company: dict[str, Any], direction: str) -
     setattr(doc, f"{role}_address", company.get("address", ""))
 
 
+def _next_sequential_folder_code(root: Path, prefix: str) -> int:
+    """Return the next three-digit sequential ID for mixed/duplicate fixtures."""
+    root.mkdir(parents=True, exist_ok=True)
+    pattern = re.compile(rf"^{re.escape(prefix)}(\\d{{3}})$")
+    used = [
+        int(match.group(1))
+        for child in root.iterdir()
+        if child.is_dir() and (match := pattern.fullmatch(child.name))
+    ]
+    next_code = max(used, default=0) + 1
+    if next_code > 999:
+        raise ValueError(f"No three-digit IDs remain for {prefix} fixtures")
+    return next_code
+
+
 def build_mixed_sample(
     batch_dir: Path,
     company: dict[str, Any],
@@ -208,6 +224,7 @@ def build_mixed_sample(
 ) -> dict[str, Any]:
     """Create a new mixed PDF whose embedded logical documents are unique to it."""
     mixed_root = batch_dir / "mixed"
+    code = _next_sequential_folder_code(mixed_root, "mixed")
     sample_dir = mixed_root / f"mixed{code:03d}"
     staging = sample_dir / ".staging"
     staging.mkdir(parents=True, exist_ok=False)
@@ -318,7 +335,9 @@ def build_duplicate_sample(batch_dir: Path, code: int = 1) -> dict[str, Any] | N
         return None
 
     canonical, source_dir, source_file = sorted(candidates, key=lambda item: item[0]["document_id"])[0]
-    sample_dir = batch_dir / "duplicate" / f"DUP-{code:03d}"
+    duplicate_root = batch_dir / "duplicate"
+    code = _next_sequential_folder_code(duplicate_root, "DUP-")
+    sample_dir = duplicate_root / f"DUP-{code:03d}"
     sample_dir.mkdir(parents=True, exist_ok=False)
     duplicate_path = sample_dir / f"DUP-{code:03d}{source_file.suffix.lower()}"
     shutil.copy2(source_file, duplicate_path)
@@ -786,11 +805,25 @@ def create_deterministic_full_archive(batch_dir: Path) -> Path:
         if len(parts) >= 3 and parts[0] == "documents":
             document_groups.setdefault(parts[1], set()).add(parts[-1])
     for folder_name, filenames in document_groups.items():
-        allowed = {"relationship.json"}
+        if not re.fullmatch(
+            r"(?:tax_invoice|sales_invoice|adjustment_invoice|replacement_invoice|state_budget_payment|tax_notice|fee_receipt|pit_withholding)\\d{3}",
+            folder_name,
+        ):
+            raise ValueError(f"Document folder must use a semantic type and three digits: {folder_name}")
         for filename in filenames:
             if filename == "relationship.json":
                 continue
-            if not filename.startswith(folder_name):
+            stem = Path(filename).stem
+            allowed_stems = {
+                folder_name,
+                f"{folder_name}_scan",
+                f"{folder_name}-layout-b",
+            }
+            is_page_image = re.fullmatch(
+                rf"{re.escape(folder_name)}_page_\\d{{2,}}",
+                stem,
+            ) is not None
+            if stem not in allowed_stems and not is_page_image:
                 raise ValueError(
                     f"Document artifact stem does not match folder {folder_name}: {filename}"
                 )
@@ -815,11 +848,15 @@ def create_deterministic_full_archive(batch_dir: Path) -> Path:
         if len(parts) >= 3 and parts[0] == "duplicate":
             duplicate_groups.setdefault(parts[1], set()).add(parts[-1])
     for folder_name, filenames in mixed_groups.items():
+        if not re.fullmatch(r"mixed\\d{3}", folder_name):
+            raise ValueError(f"Mixed folder must use sequential mixedNNN naming: {folder_name}")
         if "manifest.json" not in filenames or f"{folder_name}.pdf" not in filenames:
             raise ValueError(f"Mixed sample must contain its PDF and manifest: {folder_name}")
         if filenames - {"manifest.json", f"{folder_name}.pdf"}:
             raise ValueError(f"Unexpected artifact in mixed sample: {folder_name}")
     for folder_name, filenames in duplicate_groups.items():
+        if not re.fullmatch(r"DUP-\\d{3}", folder_name):
+            raise ValueError(f"Duplicate folder must use sequential DUP-NNN naming: {folder_name}")
         artifacts = {
             name for name in filenames
             if Path(name).suffix.lower() in {".pdf", ".jpg", ".jpeg", ".png"}
