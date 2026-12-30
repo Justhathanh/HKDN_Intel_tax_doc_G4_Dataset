@@ -156,6 +156,41 @@ CLI lần lượt hỏi:
 
 Nhấn Enter để sử dụng giá trị mặc định được hiển thị ở từng câu hỏi.
 
+### Tạo THTAX Acceptance pack bằng CLI
+
+CLI có chế độ chuyên biệt dùng đúng builder với tab **THTAX Acceptance** trên Streamlit:
+
+```bash
+python -m dataset_generator.cli --thtax-acceptance --count 5 --seed 42 --output datasets/companies --company-id company-a --company-name "CÔNG TY GIẢ LẬP A" --company-tax-code 9911112222 --company-address "Địa chỉ giả lập"
+```
+
+Chế độ này tạo đồng thời thư mục pack, Upload ZIP và Full Dataset ZIP. Cấu trúc bên trong Full Dataset ZIP được chuẩn hóa theo document-centric:
+
+```text
+dataset/
+├── documents/
+│   └── vat-incoming-001/
+│       ├── vat-incoming-001.pdf
+│       ├── vat-incoming-001-layout-b.pdf
+│       ├── vat-incoming-001_scan.pdf
+│       ├── vat-incoming-001.jpg
+│       ├── vat-incoming-001.png
+│       └── vat-incoming-001.xml
+├── mixed/
+├── duplicate/
+├── ground_truth/
+│   ├── documents.json
+│   ├── fields.json
+│   ├── classification.json
+│   ├── relationships.json
+│   └── pages.json
+├── manifest.json
+├── dataset_index.csv
+└── validation_report.json
+```
+
+Mỗi chứng từ có một thư mục riêng; mọi định dạng của cùng chứng từ nằm chung thư mục và dùng chung document ID. Layout B chỉ là biến thể PDF, không tạo document folder riêng. Streamlit THTAX Acceptance và CLI dùng chung `build_pack()`, vì vậy cùng seed/cấu hình sẽ áp dụng cùng quy tắc cấu trúc và kiểm định.
+
 ### Chạy bằng tham số
 
 Ví dụ tạo 5 hóa đơn GTGT hợp lệ, kèm các mẫu lỗi và đóng gói ZIP:
