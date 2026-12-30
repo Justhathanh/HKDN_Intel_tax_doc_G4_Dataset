@@ -470,7 +470,10 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
                        available_fields=XML_EXTRACTABLE_FIELDS)
 
                 for layout in ("A", "B"):
-                    rel = f"documents/{doc_id}/{doc_id}_{layout.lower()}.pdf"
+                    # Layout A is the canonical PDF referenced by mixed-document generation.
+                    # Layout B is a separate representation with its own collision-safe identity.
+                    stem = doc_id if layout == "A" else f"{doc_id}-layout-b"
+                    rel = f"documents/{doc_id}/{stem}.pdf"
                     (export_pdf if layout == "A" else layout_b)(inv, path_of(rel))
                     record(rel, "pdf_digital", "extract", inv, direction, layout)
 
