@@ -316,7 +316,8 @@ def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[
                     "duplicate_of_sample_id": next(
                         (item["sample_id"] for item in rows if item["file"] == row.get("duplicate_of")), None
                     ),
-                    "source_file": row.get("duplicate_of", ""),
+                    "source_file": artifact_paths.get(row.get("duplicate_of", ""), ""),
+                    "source_document_id": document_ids.get(row.get("duplicate_of", "")),
                     "sha256": hashes[row["file"]],
                 }
                 (target.parent / "relationship.json").write_text(
@@ -362,7 +363,7 @@ def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[
                 if item.get("duplicate_of"):
                     relationships_gt.append({
                         "type": "duplicate", "document_id": doc_id,
-                        "source_file": item["duplicate_of"],
+                        "source_file": artifact_paths.get(item["duplicate_of"], ""),
                         "source_document_id": document_ids.get(item["duplicate_of"]),
                     })
                 if item.get("scenario_id") == "PAIR-001":
