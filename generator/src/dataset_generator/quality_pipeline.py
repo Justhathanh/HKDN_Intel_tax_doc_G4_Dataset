@@ -692,6 +692,8 @@ def create_deterministic_full_archive(batch_dir: Path) -> Path:
         if not root.is_dir():
             continue
         for source in sorted(p for p in root.rglob("*") if p.is_file()):
+            if root_name == "duplicate" and source.name == "manifest.json":
+                continue
             relative = source.relative_to(batch_dir).as_posix()
             add_file(relative, source)
 
