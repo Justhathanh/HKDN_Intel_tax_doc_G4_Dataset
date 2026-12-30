@@ -248,7 +248,7 @@ def render_generate_tab(active: list[dict]) -> None:
                 format_func=lambda value: (
                     "Hóa đơn GTGT" if value == "vat_invoice" else "Hóa đơn bán hàng"
                 ),
-                help="Hóa đơn gốc và trạng thái sau điều chỉnh sẽ giữ cùng loại. Sales Invoice là dữ liệu Extended chưa xác minh schema pháp lý.",
+                help="Hóa đơn gốc và trạng thái sau điều chỉnh sẽ giữ cùng loại. Cả hai lựa chọn đều tạo dữ liệu Core tổng hợp; XML là định dạng nội bộ.",
             )
 
         direction = st.selectbox(
