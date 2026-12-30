@@ -122,23 +122,43 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
         assert all(path.startswith("inputs/") and len(Path(path).parts) == 3 for path in expected_upload_paths)
         document_ids = {item["document_id"] for item in upload_manifest["samples"]}
         assert not any(document_id.startswith("DOC-") for document_id in document_ids)
-        assert "tax_invoice001" in document_ids
+        invoice_xml_row = next(
+            row for row in rows
+            if row["file"] == "documents/vat-incoming-001/vat-incoming-001.xml"
+        )
+        invoice_id = next(
+            item["document_id"] for item in upload_manifest["samples"]
+            if item["sample_id"] == invoice_xml_row["sample_id"]
+        )
+        assert invoice_id.startswith("tax_invoice") and invoice_id[-3:].isdigit()
+        assert len(invoice_id) == len("tax_invoice") + 3
         assert any(document_id.startswith("mixed") and document_id[5:].isdigit() for document_id in document_ids)
         assert all(
             Path(item["input_path"]).parts[1] == item["document_id"]
             for item in upload_manifest["samples"]
         )
-        invoice_paths = [path for path in expected_upload_paths if path.startswith("inputs/tax_invoice001/")]
+        assert all(
+            Path(item["input_path"]).stem in {
+                item["document_id"],
+                f"{item['document_id']}_scan",
+                f"{item['document_id']}-layout-b",
+            }
+            for item in upload_manifest["samples"]
+        )
+        invoice_paths = [
+            path for path in expected_upload_paths
+            if path.startswith(f"inputs/{invoice_id}/")
+        ]
         assert {Path(path).name for path in invoice_paths} == {
-            "vat-incoming-001.xml", "vat-incoming-001.pdf",
-            "vat-incoming-001_scan.pdf", "vat-incoming-001.png",
-            "vat-incoming-001.jpg",
+            f"{invoice_id}.xml", f"{invoice_id}.pdf",
+            f"{invoice_id}_scan.pdf", f"{invoice_id}.png",
+            f"{invoice_id}.jpg",
         }
-        layout_b_path = "inputs/tax_invoice001/vat-incoming-001-layout-b.pdf"
+        layout_b_path = f"inputs/{invoice_id}/{invoice_id}-layout-b.pdf"
         assert layout_b_path in expected_upload_paths
         assert len({Path(path).parent for path in invoice_paths}) == 1
         assert layout_b_path in names
-        assert len({Path(path).parent for path in expected_upload_paths if path.startswith("inputs/tax_invoice001/")}) == 1
+        assert len({Path(path).parent for path in expected_upload_paths if path.startswith(f"inputs/{invoice_id}/")}) == 1
         assert upload_manifest["dataset_id"] == out.name
         assert len(upload_manifest["samples"]) == len(rows)
         duplicate_sample = next(
@@ -147,7 +167,7 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
         )
         source_sample = next(
             item for item in upload_manifest["samples"]
-            if item["input_path"] == f"inputs/tax_invoice001/vat-incoming-001.xml"
+            if item["sample_id"] == invoice_xml_row["sample_id"]
         )
         assert duplicate_sample["duplicate_of_sample_id"] == source_sample["sample_id"]
         pair_group = next(
@@ -182,10 +202,10 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
             "dataset/ground_truth/relationships.json",
             "dataset/ground_truth/pages.json",
         }.issubset(full_names)
-        assert "dataset/documents/tax_invoice001/vat-incoming-001.xml" in full_names
-        assert "dataset/documents/tax_invoice001/vat-incoming-001.pdf" in full_names
-        assert "dataset/documents/tax_invoice001/vat-incoming-001.png" in full_names
-        assert "dataset/documents/tax_invoice001/vat-incoming-001-layout-b.pdf" in full_names
+        assert f"dataset/documents/{invoice_id}/{invoice_id}.xml" in full_names
+        assert f"dataset/documents/{invoice_id}/{invoice_id}.pdf" in full_names
+        assert f"dataset/documents/{invoice_id}/{invoice_id}.png" in full_names
+        assert f"dataset/documents/{invoice_id}/{invoice_id}-layout-b.pdf" in full_names
         assert any(name.startswith("dataset/mixed/mixed") for name in full_names)
         assert "dataset/duplicate/DUP-001/DUP-001.xml" in full_names
         assert "dataset/duplicate/DUP-001/relationship.json" in full_names
