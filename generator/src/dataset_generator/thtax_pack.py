@@ -1126,8 +1126,10 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
     add("duplicate_content_matches_source", not duplicate_hash_mismatches,
         f"Duplicate files with different hashes: {duplicate_hash_mismatches[:10]}")
     pair_rows = [row for row in rows if row.get("scenario_id") == "PAIR-001"]
-    add("related_pair_coverage", len(pair_rows) == 2,
-        f"PAIR-001 contains {len(pair_rows)} artifacts; expected 2.")
+    vat_selected = "vat_invoice" in manifest.get("selected_document_types", ["vat_invoice"])
+    expected_pair_rows = 2 if vat_selected else 0
+    add("related_pair_coverage", len(pair_rows) == expected_pair_rows,
+        f"PAIR-001 contains {len(pair_rows)} artifacts; expected {expected_pair_rows}.")
 
     if upload_archive is None:
         upload_archive = pack_dir.parent / f"{pack_dir.name}-upload.zip"
