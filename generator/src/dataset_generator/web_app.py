@@ -616,14 +616,16 @@ def render_thtax_tab(active: list[dict]) -> None:
 
     selected_extended = [key for key in selected_types if key != "vat_invoice"]
     selected_file_count = len(selected_extended) * int(count) * 2 * 3
+    if "vat_invoice" in selected_types:
+        selected_file_count += int(count) * 2 * 5
     st.caption(
-        f"VAT acceptance baseline + {len(selected_extended)} loại Core được chọn "
-        f"({selected_file_count} file PDF/PNG/XML bổ sung). "
+        f"Đã chọn {len(selected_types)} loại · dự kiến {len(selected_types) * int(count) * 2} "
+        f"chứng từ chính và khoảng {selected_file_count} file đầu vào. "
         f"MST trên THTax phải trùng: {company['tax_code']}"
     )
     st.warning(
-        "VAT Invoice vẫn được giữ làm baseline acceptance. Các loại khác chỉ được tạo "
-        "khi bạn chọn rõ ở danh sách trên; mỗi chứng từ có PDF, PNG và XML nội bộ."
+        "Chỉ sinh các loại chứng từ bạn chọn. Mỗi chứng từ Core mở rộng có đủ PDF, PNG và XML; "
+        "VAT có thêm layout/scan và các ca acceptance chuyên biệt. XML mở rộng là định dạng nội bộ."
     )
     st.warning(
         "Dữ liệu là giả lập. Tạo lại cùng công ty, seed và số mẫu "
