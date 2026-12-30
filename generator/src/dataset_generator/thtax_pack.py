@@ -481,6 +481,13 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
         writer.writerows(rows)
     hashes = {row["file"]: hashlib.sha256((files / row["file"]).read_bytes()).hexdigest() for row in rows}
     expected_csv_sha256 = hashlib.sha256((out / "expected.csv").read_bytes()).hexdigest()
+    manifest_contract = {
+        "extensions": ["pdf", "jpg", "jpeg", "png", "xml"],
+        "max_file_bytes": 20 * 1024 * 1024,
+        "max_pdf_pages": 30,
+        "xml_mapping_version": "tct-hdon-v1",
+        "xml_schema_legally_verified": False,
+    }
     (out / "manifest.json").write_text(json.dumps(
         {
             "dataset_id": name,
@@ -491,13 +498,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
             "seed": seed,
             "count_per_group": count,
             "synthetic": True,
-            "input_contract": {
-                "extensions": ["pdf", "jpg", "jpeg", "png", "xml"],
-                "max_file_bytes": 20 * 1024 * 1024,
-                "max_pdf_pages": 30,
-                "xml_mapping_version": "tct-hdon-v1",
-                "xml_schema_legally_verified": False,
-            },
+            "input_contract": manifest_contract,
             "sample_count": len(rows),
             "case_counts": dict(Counter(row["case"] for row in rows)),
             "expected_file": {
@@ -512,9 +513,49 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
     ), encoding="utf-8")
 
     upload_archive = out.parent / f"{name}-upload.zip"
+    upload_manifest = {
+        "schema_version": "1.0",
+        "dataset_id": name,
+        "profile": "THTAX_ACCEPTANCE",
+        "profile_version": "1.0",
+        "generator_version": "0.1.0",
+        "synthetic": True,
+        "input_contract": {
+            key: value
+            for key, value in manifest_contract.items()
+            if key in {"extensions", "max_file_bytes", "max_pdf_pages"}
+        },
+        "samples": [
+            {
+                "sample_id": row["sample_id"],
+                "file": row["file"],
+                "sha256": hashes[row["file"]],
+                "bytes": (files / row["file"]).stat().st_size,
+                **({"scenario_id": row["scenario_id"]} if row.get("scenario_id") else {}),
+                **({"duplicate_of": row["duplicate_of"]} if row.get("duplicate_of") else {}),
+            }
+            for row in rows
+        ],
+    }
+    scenario_groups: dict[str, list[dict[str, str]]] = {}
+    for row in rows:
+        scenario_id = row.get("scenario_id", "")
+        if scenario_id:
+            scenario_groups.setdefault(scenario_id, []).append({
+                "sample_id": row["sample_id"],
+                "file": row["file"],
+            })
+    upload_manifest["related_groups"] = [
+        {"scenario_id": scenario_id, "artifacts": artifacts}
+        for scenario_id, artifacts in sorted(scenario_groups.items())
+    ]
     with zipfile.ZipFile(upload_archive, "w", zipfile.ZIP_DEFLATED) as archive:
         for row in rows:
             archive.write(files / row["file"], row["file"])
+        archive.writestr(
+            "manifest.json",
+            json.dumps(upload_manifest, ensure_ascii=False, indent=2, sort_keys=True).encode("utf-8"),
+        )
 
     report = validate_pack(out, upload_archive=upload_archive)
     (out / "validation_report.json").write_text(
@@ -660,18 +701,57 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
     try:
         with zipfile.ZipFile(upload_archive) as archive:
             upload_names = archive.namelist()
-            expected_names = set(file_paths)
+            expected_names = set(file_paths) | {"manifest.json"}
             if len(upload_names) != len(set(upload_names)):
                 upload_errors.append("duplicate archive paths")
             if set(upload_names) != expected_names:
-                upload_errors.append("archive contents differ from sample index")
+                upload_errors.append("archive contents differ from sample index and safe manifest")
             forbidden = {
-                "expected.csv", "manifest.json", "validation_report.json",
+                "expected.csv", "validation_report.json",
                 "canonical.json", "ground_truth.json",
             }
             leaked = sorted(name for name in upload_names if Path(name).name in forbidden)
             if leaked:
                 upload_errors.append(f"label leakage: {leaked}")
+            try:
+                upload_manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+                sample_rows = upload_manifest.get("samples", [])
+                safe_keys = {
+                    "schema_version", "dataset_id", "profile", "profile_version",
+                    "generator_version", "synthetic", "input_contract", "samples",
+                    "related_groups",
+                }
+                sample_map = {
+                    item.get("file"): item.get("sha256")
+                    for item in sample_rows
+                }
+                expected_hashes = {
+                    row.get("file"): manifest_files.get(row.get("file"))
+                    for row in rows
+                }
+                relation_targets = [
+                    item.get("duplicate_of")
+                    for item in sample_rows
+                    if item.get("duplicate_of")
+                ]
+                paths_ok = (
+                    set(sample_map) == set(file_paths)
+                    and all(sample_map[path] == expected_hashes[path] for path in file_paths)
+                    and all(target in file_paths for target in relation_targets)
+                )
+                no_labels = (
+                    set(upload_manifest) == safe_keys
+                    and not any(
+                        token in json.dumps(upload_manifest, ensure_ascii=False).casefold()
+                        for token in ("expected_triage", "expected_error", "ground_truth", "observed_values", "intentional_errors")
+                    )
+                )
+                if not paths_ok:
+                    upload_errors.append("safe manifest sample paths, hashes or relationships are incomplete")
+                if not no_labels:
+                    upload_errors.append("safe manifest contains unexpected fields or answer labels")
+            except (KeyError, AttributeError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
+                upload_errors.append("safe upload manifest is missing or malformed")
     except (OSError, zipfile.BadZipFile) as exc:
         upload_errors.append(str(exc))
     add("clean_upload_archive", not upload_errors,
