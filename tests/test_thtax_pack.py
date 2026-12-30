@@ -126,9 +126,11 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
             "vat-incoming-001_scan.pdf", "vat-incoming-001.png",
             "vat-incoming-001.jpg",
         }
-        layout_b_path = "inputs/vat-incoming-001-layout-b/vat-incoming-001-layout-b.pdf"
+        layout_b_path = "inputs/vat-incoming-001/vat-incoming-001-layout-b.pdf"
         assert layout_b_path in expected_upload_paths
         assert len({Path(path).parent for path in invoice_paths}) == 1
+        assert layout_b_path in names
+        assert len({Path(path).parent for path in expected_upload_paths if path.startswith("inputs/vat-incoming-001/")}) == 1
         assert upload_manifest["dataset_id"] == out.name
         assert len(upload_manifest["samples"]) == len(rows)
         duplicate_sample = next(
@@ -175,7 +177,7 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
         assert "dataset/documents/vat-incoming-001/vat-incoming-001.xml" in full_names
         assert "dataset/documents/vat-incoming-001/vat-incoming-001.pdf" in full_names
         assert "dataset/documents/vat-incoming-001/vat-incoming-001.png" in full_names
-        assert "dataset/documents/vat-incoming-001-layout-b/vat-incoming-001-layout-b.pdf" in full_names
+        assert "dataset/documents/vat-incoming-001/vat-incoming-001-layout-b.pdf" in full_names
         assert any(name.startswith("dataset/mixed/mixed-") for name in full_names)
         assert "dataset/duplicate/DUP-001/DUP-001.xml" in full_names
         assert "dataset/duplicate/DUP-001/relationship.json" in full_names
