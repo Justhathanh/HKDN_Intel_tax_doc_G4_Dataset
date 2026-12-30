@@ -89,7 +89,7 @@ A batch is eligible for acceptance use only when all applicable gates pass:
 5. **Negative-case isolation:** each invalid sample has an explicit error label. Single-error cases isolate one failure; compound-error cases list every intentional defect.
 6. **Reproducibility:** the same seed, profile, configuration and generator version produce the same logical samples and expected values.
 7. **Integrity:** every artifact has a SHA-256 checksum; missing, unexpected or modified files fail validation.
-8. **No label leakage:** the clean input archive contains only files intended to be uploaded. It excludes Ground Truth, canonical JSON, manifests, validation reports and answer keys.
+8. **No label leakage:** the Upload archive contains only selected input artifacts plus one sanitized root `manifest.json`. That manifest may expose stable IDs, relative paths, hashes and relationship references; it must not expose Ground Truth, canonical JSON, expected field values, classification labels, validation reports or answer keys.
 9. **Scope honesty:** unverified document types and unverified interchange schemas remain visibly marked and cannot silently enter a verified acceptance baseline.
 10. **Synthetic safety:** sample identities and documents are synthetic; there are no real personal/company secrets, real signatures or official approval indicators.
 
@@ -112,7 +112,7 @@ Must include:
 
 Must include only input artifacts intended for the downstream system. It must not contain Ground Truth, canonical JSON, labels, manifests or validation reports.
 
-The Full Dataset remains the evaluation reference. The clean Input/Upload Dataset is the package to feed into the system under test.
+The Full Dataset remains the evaluation reference. The Upload Dataset contains selected input artifacts and a sanitized root manifest for stable ID/hash/relationship mapping; it excludes canonical values, Ground Truth and evaluation labels. It is the package to feed into the system under test.
 
 ## 7. Implementation sequence
 
