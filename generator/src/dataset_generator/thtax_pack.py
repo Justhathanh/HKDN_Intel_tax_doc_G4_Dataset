@@ -907,6 +907,8 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
             "company_tax_code": company["tax_code"],
             "seed": seed,
             "count_per_group": count,
+            "selected_document_types": selected_types or [],
+            "selected_document_count_per_type_and_direction": count,
             "synthetic": True,
             "input_contract": manifest_contract,
             "sample_count": len(rows),
