@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from dataset_generator.extended_docs import create_extended_document
 from dataset_generator.extended_validation import validate_extended_document
 
 
@@ -48,6 +49,24 @@ def make_document(**overrides):
             "reference_series": "C26TAA",
             "reference_invoice_number": "00000001",
             "reason": "Thay thế dữ liệu giả lập",
+        },
+        "fee_receipt": {
+            "template_code": "EBL02",
+            "serial": "26TAA",
+            "receipt_number": "00000001",
+        },
+        "pit_withholding": {
+            "template_code": "03/TNCN",
+            "serial": "CT26AA",
+            "certificate_number": "00000001",
+            "taxable_income": Decimal("1000"),
+            "compulsory_insurance": Decimal("0"),
+            "charitable_contributions": Decimal("0"),
+            "withheld_tax": Decimal("110"),
+            "income_type": "Thu nhập từ tiền lương, tiền công",
+            "income_period": "Tháng 10/2026",
+            "individual_phone": "0900000000",
+            "nationality": "Việt Nam",
         },
     }.get(document_type, {})
     values["metadata"] = {
@@ -137,3 +156,40 @@ def test_subtotal_without_vat_must_match_total():
         )
     )
     assert "subtotal does not match total_amount" in errors
+
+
+@pytest.mark.parametrize("doc_type", [
+    "sales_invoice",
+    "adjustment_invoice",
+    "replacement_invoice",
+    "state_budget_payment",
+    "tax_notice",
+    "fee_receipt",
+    "pit_withholding",
+])
+def test_extended_generators_meet_their_mapped_structural_contract(doc_type):
+    document = create_extended_document(doc_type, seed=20261230)
+    assert validate_extended_document(document) == []
+
+
+def test_fee_receipt_rejects_invalid_template_serial_and_number():
+    document = create_extended_document("fee_receipt", seed=20261230)
+    document.metadata["template_code"] = "01BLP"
+    document.metadata["serial"] = "BL26P"
+    document.metadata["receipt_number"] = "123456789"
+    errors = validate_extended_document(document)
+    assert "fee_receipt template_code must be EBL01 or EBL02" in errors
+    assert "fee_receipt serial must use YYTAA format" in errors
+    assert "receipt_number must contain 1 to 8 digits" in errors
+
+
+def test_pit_withholding_requires_circular_91_identifier_and_amounts():
+    document = create_extended_document("pit_withholding", seed=20261230)
+    assert document.metadata["template_code"] == "03/TNCN"
+    assert document.metadata["serial"] == "CT26AA"
+    assert len(document.metadata["certificate_number"]) == 8
+    document.metadata["serial"] = "CT26T"
+    document.metadata["withheld_tax"] = Decimal("40000000")
+    errors = validate_extended_document(document)
+    assert "PIT withholding serial must use CTYYAA format" in errors
+    assert "withheld_tax cannot exceed taxable_income" in errors
