@@ -51,6 +51,7 @@ def test_create_batch_integrates_quality_pipeline_and_upload_manifest(tmp_path, 
 
     duplicate_dirs = list((batch_dir / "duplicate").glob("DUP-*"))
     assert len(duplicate_dirs) == 1
+    assert duplicate_dirs[0].name == "DUP-001"
     duplicate_relation = json.loads(
         (duplicate_dirs[0] / "relationship.json").read_text(encoding="utf-8")
     )
