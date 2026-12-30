@@ -17,7 +17,7 @@ def main():
         "--document-type",
         type=str,
         default="vat_invoice",
-        help="Loại chứng từ cần tạo (mặc định: vat_invoice; 'all' để tạo các loại đủ điều kiện)",
+        help="Loại chứng từ cần tạo (mặc định: vat_invoice; 'all' để tạo tất cả loại Supported – Core)",
     )
     parser.add_argument("--count", type=int, default=1)
     parser.add_argument("--seed", type=int, default=42)
