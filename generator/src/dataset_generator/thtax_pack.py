@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import random
 from collections import Counter
 import shutil
 import tempfile
@@ -199,11 +200,25 @@ def receipt(path: Path, layout: str, company: dict, number: int, status: str) ->
     text_pdf(path, lines)
 
 
-def _document_id_map(rows: list[dict]) -> dict[str, str]:
-    """Assign semantic, collision-free IDs to logical documents, never generic DOC-* IDs."""
+def _document_id_map(rows: list[dict], seed: int = 42) -> dict[str, str]:
+    """Assign stable type-prefixed IDs with a seeded, unique three-digit code."""
     counters: Counter[str] = Counter()
     assigned: dict[tuple[str, str], str] = {}
     result: dict[str, str] = {}
+    rng = random.Random(seed)
+    used_codes: dict[str, set[int]] = {}
+
+    type_prefixes = {
+        "vat_invoice": "tax_invoice",
+        "sales_invoice": "sales_invoice",
+        "adjustment_invoice": "adjustment_invoice",
+        "replacement_invoice": "replacement_invoice",
+        "pit_withholding": "pit_withholding",
+        "fee_receipt": "fee_receipt",
+        "state_budget_payment": "state_budget_payment",
+        "tax_notice": "tax_notice",
+        "submission_receipt": "submission_receipt",
+    }
 
     def identity(row: dict) -> tuple[str, str]:
         rel = PurePosixPath(row["file"])
@@ -216,7 +231,7 @@ def _document_id_map(rows: list[dict]) -> dict[str, str]:
         if case == "related_pair":
             return "tax_invoice", row.get("scenario_id") or rel.parent.as_posix()
         if parts[0] == "documents":
-            return "tax_invoice", parts[1]
+            return type_prefixes.get(row.get("expected_document_type"), "tax_invoice"), parts[1]
         if parts[0] == "business-invalid":
             return "tax_invoice", row.get("scenario_id") or rel.stem
         if parts[0] == "entity":
@@ -231,15 +246,27 @@ def _document_id_map(rows: list[dict]) -> dict[str, str]:
             return "invalid_input", rel.as_posix()
         if parts[0] == "boundary":
             return "tax_invoice", rel.as_posix()
-        return "document", rel.as_posix()
+        return type_prefixes.get(row.get("expected_document_type"), "document"), rel.as_posix()
 
     for row in rows:
         prefix, logical_key = identity(row)
         key = (prefix, logical_key)
         if key not in assigned:
-            counters[prefix] += 1
-            number = counters[prefix]
-            assigned[key] = f"DUP-{number:03d}" if prefix == "DUP" else f"{prefix}{number:03d}"
+            if prefix == "DUP":
+                counters[prefix] += 1
+                assigned[key] = f"DUP-{counters[prefix]:03d}"
+            elif prefix == "mixed":
+                counters[prefix] += 1
+                assigned[key] = f"mixed{counters[prefix]:03d}"
+            else:
+                used = used_codes.setdefault(prefix, set())
+                if len(used) >= 999:
+                    raise ValueError(f"Dataset exceeds the 999 unique IDs available for {prefix}")
+                code = rng.randint(1, 999)
+                while code in used:
+                    code = rng.randint(1, 999)
+                used.add(code)
+                assigned[key] = f"{prefix}{code:03d}"
         result[row["file"]] = assigned[key]
     return result
 
@@ -398,6 +425,28 @@ def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[
         ]
         if missing_artifacts:
             raise RuntimeError(f"Full Dataset ZIP manifest references missing paths: {missing_artifacts[:10]}")
+
+        naming_errors = []
+        for name in names:
+            if not name.startswith("dataset/documents/") or name.endswith("/"):
+                continue
+            parts = PurePosixPath(name).parts
+            if len(parts) != 4:
+                naming_errors.append(name)
+                continue
+            folder, filename = parts[2], parts[3]
+            if filename == "relationship.json":
+                continue
+            stem = PurePosixPath(filename).stem
+            if stem not in {folder, f"{folder}_scan", f"{folder}-layout-b"} and not (
+                stem.startswith(f"{folder}_page_") and stem.removeprefix(f"{folder}_page_").isdigit()
+            ):
+                naming_errors.append(name)
+            if not (folder.endswith(tuple(f"{n:03d}" for n in range(1, 1000))) or folder.startswith("DUP-")):
+                naming_errors.append(name)
+        if naming_errors:
+            raise RuntimeError(f"Full Dataset ZIP contains non-canonical document names: {naming_errors[:10]}")
+
         for catalog in ("documents.json", "pages.json"):
             payload = json.loads(archive.read(f"dataset/ground_truth/{catalog}").decode("utf-8"))
             refs = (
@@ -728,7 +777,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
 
     upload_archive = out.parent / f"{name}-upload.zip"
     sample_id_by_source = {row["file"]: row["sample_id"] for row in rows}
-    document_id_by_source = _document_id_map(rows)
+    document_id_by_source = _document_id_map(rows, seed=seed)
     upload_path_by_source = {
         row["file"]: f"inputs/{document_id_by_source[row['file']]}/{_artifact_filename(row, document_id_by_source[row['file']])}"
         for row in rows
@@ -921,7 +970,7 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
     if upload_archive is None:
         upload_archive = pack_dir.parent / f"{pack_dir.name}-upload.zip"
     upload_errors = []
-    document_ids = _document_id_map(rows)
+    document_ids = _document_id_map(rows, seed=seed)
     try:
         with zipfile.ZipFile(upload_archive) as archive:
             upload_names = archive.namelist()
@@ -961,10 +1010,22 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
                 identity_ok = all(
                     isinstance(item.get("document_id"), str)
                     and item["document_id"]
-                    and not item["document_id"].startswith("DOC-")
                     and len(PurePosixPath(item.get("input_path", "")).parts) == 3
                     and PurePosixPath(item["input_path"]).parts[0] == "inputs"
                     and PurePosixPath(item["input_path"]).parts[1] == item["document_id"]
+                    and (
+                        item["document_id"].startswith("DUP-")
+                        or item["document_id"].startswith("mixed")
+                        or (
+                            len(item["document_id"]) >= 4
+                            and item["document_id"][-3:].isdigit()
+                        )
+                    )
+                    and PurePosixPath(item["input_path"]).stem in {
+                        item["document_id"],
+                        f"{item['document_id']}_scan",
+                        f"{item['document_id']}-layout-b",
+                    }
                     for item in sample_rows
                 )
                 if not identity_ok:
