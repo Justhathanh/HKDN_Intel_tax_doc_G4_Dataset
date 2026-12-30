@@ -579,19 +579,213 @@ def create_clean_upload_archive(batch_dir: Path) -> Path:
 
 
 def create_deterministic_full_archive(batch_dir: Path) -> Path:
-    """Create a byte-reproducible Full Dataset ZIP (fixed timestamps and ordering)."""
+    """Build the public Full Dataset ZIP using the THTAX acceptance folder contract.
+
+    Internal generation artifacts (canonical JSON, per-document manifests and
+    intermediate snapshots) remain in the local batch workspace, but are not
+    exposed in the downloadable archive.
+    """
     archive_path = batch_dir.with_suffix(".zip")
-    with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-        for source in sorted(path for path in batch_dir.rglob("*") if path.is_file()):
-            if source == archive_path:
+    entries: dict[str, bytes] = {}
+
+    def add_file(archive_name: str, source: Path) -> None:
+        if not source.is_file():
+            raise FileNotFoundError(f"Required Full Dataset artifact is missing: {source}")
+        if archive_name in entries:
+            raise ValueError(f"Duplicate Full Dataset archive path: {archive_name}")
+        entries[archive_name] = source.read_bytes()
+
+    def add_json(archive_name: str, payload: Any) -> None:
+        if archive_name in entries:
+            raise ValueError(f"Duplicate Full Dataset archive path: {archive_name}")
+        entries[archive_name] = json.dumps(
+            payload, ensure_ascii=False, indent=2, sort_keys=True
+        ).encode("utf-8")
+
+    # One public folder per logical document. Internal JSON and manifests are
+    # represented by the consolidated Ground Truth and root manifest instead.
+    document_records = []
+    documents_root = batch_dir / "documents"
+    for canonical_path in sorted(documents_root.rglob("canonical.json")):
+        document_dir = canonical_path.parent
+        canonical = json.loads(canonical_path.read_text(encoding="utf-8"))
+        document_id = canonical.get("document_id")
+        document_type = canonical.get("document_type")
+        folder_name = document_dir.name
+        public_root = f"documents/{folder_name}"
+        metadata = canonical.get("metadata") or {}
+        extra = canonical.get("extra") or {}
+        scenario = metadata.get("scenario") or extra.get("scenario") or {}
+        if not isinstance(scenario, dict):
+            scenario = {}
+
+        # Select the document's primary representation. Scenario bundles use
+        # role suffixes internally; the public filename follows its folder name.
+        pdfs = sorted(p for p in document_dir.glob("*.pdf") if not p.name.endswith("_scan.pdf"))
+        primary_pdf = next(
+            (p for p in pdfs if p.stem in {folder_name, f"{folder_name}_root",
+                                          f"{folder_name}_adjustment", f"{folder_name}_replacement"}),
+            pdfs[0] if pdfs else None,
+        )
+        if primary_pdf:
+            add_file(f"{public_root}/{folder_name}.pdf", primary_pdf)
+        for scan_pdf in sorted(document_dir.glob("*_scan.pdf")):
+            add_file(f"{public_root}/{folder_name}_scan.pdf", scan_pdf)
+
+        # Preserve the XML corresponding to the canonical document/scenario.
+        xml_candidates = sorted(document_dir.glob("*.xml"))
+        preferred_xml = next(
+            (p for p in xml_candidates if p.stem == folder_name),
+            next((p for p in xml_candidates if p.stem.endswith("_root")), None),
+        )
+        if preferred_xml:
+            add_file(f"{public_root}/{folder_name}.xml", preferred_xml)
+
+        # Flatten page images into the document folder. The first page uses
+        # the short canonical stem; subsequent pages retain their page number.
+        image_files = sorted((document_dir / "images").glob("*")) if (document_dir / "images").is_dir() else []
+        for image_path in image_files:
+            if not image_path.is_file() or image_path.suffix.lower() not in {".jpg", ".jpeg", ".png"}:
                 continue
+            suffix = image_path.suffix.lower()
+            match = __import__("re").search(r"page[_-]?(\d+)", image_path.stem, flags=__import__("re").I)
+            page_no = int(match.group(1)) if match else 1
+            image_name = (
+                f"{folder_name}{suffix}" if page_no == 1
+                else f"{folder_name}_page_{page_no:02d}{suffix}"
+            )
+            add_file(f"{public_root}/{image_name}", image_path)
+
+        relationship = {
+            key: value for key, value in {
+                "scenario_id": metadata.get("scenario_id") or scenario.get("scenario_id"),
+                "document_id": document_id,
+                "document_type": document_type,
+                "role": metadata.get("role") or scenario.get("role"),
+                "related_document_id": metadata.get("references_document_id")
+                    or scenario.get("root_document_id"),
+                "reference_series": metadata.get("reference_series"),
+                "reference_invoice_number": metadata.get("reference_invoice_number"),
+                "reference_issue_date": metadata.get("reference_issue_date"),
+                "root_invoice_type": metadata.get("root_invoice_type")
+                    or scenario.get("root_invoice_type"),
+                "scenario_expected": metadata.get("scenario_expected"),
+            }.items() if value not in (None, "", {})
+        }
+        if document_type in {"adjustment_invoice", "replacement_invoice"}:
+            add_json(f"{public_root}/relationship.json", relationship)
+
+        document_records.append({
+            "document_id": document_id,
+            "document_type": document_type,
+            "folder": f"{public_root}/",
+            "primary_pdf": f"{public_root}/{folder_name}.pdf" if primary_pdf else None,
+            "xml": f"{public_root}/{folder_name}.xml" if preferred_xml else None,
+            "relationship": relationship or None,
+        })
+
+    # Composite and duplicate samples keep their own per-sample folders.
+    for root_name in ("mixed", "duplicate"):
+        root = batch_dir / root_name
+        if not root.is_dir():
+            continue
+        for source in sorted(p for p in root.rglob("*") if p.is_file()):
             relative = source.relative_to(batch_dir).as_posix()
-            info = zipfile.ZipInfo(relative, date_time=(2020, 1, 1, 0, 0, 0))
+            add_file(relative, source)
+
+    # The Full Dataset exposes exactly five consolidated Ground Truth files.
+    gt_root = batch_dir / "ground_truth"
+    gt_sources = {
+        "documents.json": gt_root / "documents.json",
+        "fields.json": gt_root / "fields.json",
+        "classification.json": gt_root / "classification.json",
+        "relationships.json": gt_root / "relationships.json",
+        "pages.json": gt_root / "pages.json",
+    }
+    for filename, source in gt_sources.items():
+        add_file(f"ground_truth/{filename}", source)
+
+    index_path = batch_dir / "dataset_index.csv"
+    add_file("dataset_index.csv", index_path)
+
+    batch_manifest_path = batch_dir / "batch_manifest.json"
+    package_manifest_path = batch_dir / "manifest.json"
+    batch_manifest = json.loads(batch_manifest_path.read_text(encoding="utf-8"))
+    package_manifest = json.loads(package_manifest_path.read_text(encoding="utf-8"))
+
+    # Merge batch-level validation and quality gates into one public report.
+    validation_path = batch_dir / "validation_report.json"
+    validation_report = json.loads(validation_path.read_text(encoding="utf-8"))
+    quality_path = batch_dir / "quality_report.json"
+    if quality_path.is_file():
+        quality_report = json.loads(quality_path.read_text(encoding="utf-8"))
+        validation_report["quality_status"] = quality_report.get("status")
+        validation_report["quality_checks"] = quality_report.get("checks", [])
+        validation_report["quality_checks_passed"] = quality_report.get("checks_passed", 0)
+        validation_report["quality_checks_failed"] = quality_report.get("checks_failed", 0)
+    add_json("validation_report.json", validation_report)
+
+    # Root manifest inventories every public artifact except itself.
+    artifact_inventory = {
+        name: {
+            "bytes": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+        for name, data in sorted(entries.items())
+    }
+    full_manifest = {
+        "schema_version": "1.0",
+        "dataset_id": batch_manifest.get("batch_id", batch_dir.name),
+        "profile": "THTAX_FULL_DATASET",
+        "synthetic": True,
+        "seed": batch_manifest.get("seed"),
+        "document_types": batch_manifest.get("document_types", []),
+        "document_count": len(document_records),
+        "documents": document_records,
+        "mixed_samples": package_manifest.get("mixed_samples", []),
+        "duplicates": package_manifest.get("duplicates", []),
+        "package_contract": {
+            "version": "1.0",
+            "root_folder": "dataset",
+            "document_layout": "documents/<document-folder>/<same-stem-artifacts>",
+            "ground_truth_files": sorted(gt_sources),
+            "root_files": [
+                "manifest.json", "dataset_index.csv", "validation_report.json"
+            ],
+        },
+        "artifacts": artifact_inventory,
+    }
+    add_json("manifest.json", full_manifest)
+
+    required_root = {
+        "manifest.json", "dataset_index.csv", "validation_report.json"
+    }
+    actual_root = {name for name in entries if "/" not in name}
+    if actual_root != required_root:
+        raise ValueError(
+            f"Full Dataset root contract mismatch: expected {sorted(required_root)}, "
+            f"got {sorted(actual_root)}"
+        )
+    required_ground_truth = {
+        f"ground_truth/{name}" for name in gt_sources
+    }
+    actual_ground_truth = {
+        name for name in entries if name.startswith("ground_truth/")
+    }
+    if actual_ground_truth != required_ground_truth:
+        raise ValueError("Full Dataset Ground Truth catalog contract mismatch")
+
+    with zipfile.ZipFile(
+        archive_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+    ) as archive:
+        for name, data in sorted(entries.items()):
+            info = zipfile.ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o100644 << 16
-            archive.writestr(info, source.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+            archive.writestr(
+                info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9
+            )
     return archive_path
-
 
 def validate_dataset_quality(
     batch_dir: Path,
