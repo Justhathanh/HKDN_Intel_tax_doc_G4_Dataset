@@ -73,10 +73,15 @@ def test_g4t80_registry_9_types_and_statuses():
     assert get_document_type("vat_invoice").status == "supported"
     assert get_document_type("vat_invoice").in_mvp is True
 
-    for key in expected_keys - {"vat_invoice"}:
+    core_types = expected_keys - {"vat_invoice", "non_tax_document"}
+    for key in core_types:
         spec = get_document_type(key)
-        assert spec.status != "supported"
-        assert spec.in_mvp is False
+        assert spec.status == "supported"
+        assert spec.in_mvp is True
+
+    non_tax = get_document_type("non_tax_document")
+    assert non_tax.status == "planned"
+    assert non_tax.in_mvp is False
 
     with pytest.raises(KeyError):
         get_document_type("unknown_doc_type")
@@ -125,12 +130,34 @@ def test_g4t82_all_5_mutation_cases(error_kind):
 
 
 def test_g4t83_cli_validation_and_zip_output(tmp_path: Path):
-    res_bad = subprocess.run(
-        [sys.executable, "-m", "dataset_generator.cli", "--document-type", "sales_invoice"],
+    res_core = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "dataset_generator.cli",
+            "--document-type",
+            "sales_invoice",
+            "--count",
+            "1",
+            "--seed",
+            "77",
+            "--name",
+            "sales-invoice-core",
+            "--output",
+            str(tmp_path),
+            "--zip",
+        ],
         capture_output=True,
         text=True,
     )
-    assert res_bad.returncode != 0
+    assert res_core.returncode == 0, res_core.stderr
+    sales_dir = tmp_path / "sales-invoice-core"
+    assert (sales_dir / "sales-invoice-core.zip").is_file()
+    sales_bundle = next(sales_dir.iterdir())
+    assert (sales_bundle / "canonical.json").is_file()
+    assert (sales_bundle / "ground_truth.json").is_file()
+    assert (sales_bundle / "document.pdf").is_file()
+    assert (sales_bundle / "sales_invoice.xml").is_file()
 
     res_ok = subprocess.run(
         [
@@ -142,9 +169,9 @@ def test_g4t83_cli_validation_and_zip_output(tmp_path: Path):
             "--count",
             "1",
             "--seed",
-            "77",
+            "78",
             "--name",
-            "test-batch-77",
+            "vat-invoice-core",
             "--output",
             str(tmp_path),
             "--zip",
@@ -152,9 +179,10 @@ def test_g4t83_cli_validation_and_zip_output(tmp_path: Path):
         capture_output=True,
         text=True,
     )
-    assert res_ok.returncode == 0
-    assert (tmp_path / "test-batch-77").is_dir()
-    assert (tmp_path / "test-batch-77.zip").is_file()
+    assert res_ok.returncode == 0, res_ok.stderr
+    vat_dir = tmp_path / "vat-invoice-core"
+    assert (vat_dir / "vat-invoice-core.zip").is_file()
+    assert any(vat_dir.glob("*/canonical.json"))
 
 
 def test_g4t84_pdf_watermark_and_text_layer(tmp_path: Path):
