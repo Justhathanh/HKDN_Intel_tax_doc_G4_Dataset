@@ -677,14 +677,28 @@ def validate_dataset_quality(
 
     mixed_ok = True
     if mixed_manifest:
-        embedded_ids = [item["document_id"] for item in mixed_manifest.get("components", [])]
+        components = mixed_manifest.get("components", [])
+        embedded_ids = [item.get("document_id") for item in components]
+        page_ranges = sorted(
+            (item.get("page_start"), item.get("page_end"))
+            for item in components
+        )
+        next_page = 1
+        ranges_ok = True
+        for page_start, page_end in page_ranges:
+            if page_start != next_page or page_end < page_start:
+                ranges_ok = False
+                break
+            next_page = page_end + 1
+        ranges_ok = ranges_ok and next_page - 1 == mixed_manifest.get("page_count")
         mixed_ok = (
-            len(embedded_ids) == len(set(embedded_ids))
+            all(embedded_ids)
+            and len(embedded_ids) == len(set(embedded_ids))
             and not (set(embedded_ids) & set(document_ids))
-            and all(item["page_start"] <= item["page_end"] for item in mixed_manifest.get("components", []))
+            and ranges_ok
         )
     add("mixed_component_identity_and_pages", mixed_ok,
-        "Mixed components have unique IDs and explicit, ordered page ranges." if mixed_ok else "Mixed IDs collide or page ranges are invalid.")
+        "Mixed component IDs are unique; page ranges are contiguous, ordered and cover the PDF." if mixed_ok else "Mixed IDs collide or page ranges are missing, overlapping or out of bounds.")
 
     duplicate_ok = True
     if duplicate_relation:
@@ -751,6 +765,23 @@ def validate_dataset_quality(
             for item in manifest_documents
             if item.get("relationship", {}).get("related_document_id")
         ]
+        duplicate_rows = package_manifest.get("duplicates", [])
+        duplicates_ok = all(
+            item.get("duplicate_of_document_id") in source_ids
+            and item.get("source_artifact") in manifest_inputs
+            and item.get("duplicate_artifact") in manifest_inputs
+            and manifest_inputs.get(item.get("source_artifact")) == item.get("sha256")
+            and manifest_inputs.get(item.get("duplicate_artifact")) == item.get("sha256")
+            for item in duplicate_rows
+        )
+        mixed_rows = package_manifest.get("mixed_samples", [])
+        mixed_ok = all(
+            item.get("path") in manifest_inputs
+            and manifest_inputs.get(item.get("path")) == item.get("sha256")
+            and all(component.get("document_id") and component.get("page_start") and component.get("page_end")
+                    for component in item.get("components", []))
+            for item in mixed_rows
+        )
         safe_keys = {"schema_version", "dataset_id", "profile", "seed", "generator_version",
                      "synthetic", "documents", "mixed_samples", "duplicates", "input_artifacts"}
         leaked_keys = set(package_manifest) - safe_keys
@@ -760,6 +791,8 @@ def validate_dataset_quality(
             and set(manifest_inputs) == set(expected_uploads) - {"manifest.json"}
             and all(manifest_inputs[path] == expected_uploads[path] for path in manifest_inputs)
             and all(target in source_ids for target in relation_targets)
+            and duplicates_ok
+            and mixed_ok
             and not leaked_keys
             and not any("ground_truth" in str(key).lower() or "expected" in str(key).lower()
                         for key in package_manifest)
