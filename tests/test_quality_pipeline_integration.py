@@ -80,14 +80,39 @@ def test_create_batch_integrates_quality_pipeline_and_upload_manifest(tmp_path, 
 
     with zipfile.ZipFile(full_archive) as full:
         full_names = set(full.namelist())
-    assert "manifest.json" in full_names
-    assert "batch_manifest.json" in full_names
-    assert "validation_report.json" in full_names
-    assert "quality_report.json" in full_names
-    assert "ground_truth/documents.json" in full_names
-    assert "ground_truth/fields.json" in full_names
-    assert "ground_truth/relationships.json" in full_names
-    assert "ground_truth/duplicates.json" in full_names
+
+    assert "dataset/manifest.json" in full_names
+    assert "dataset/dataset_index.csv" in full_names
+    assert "dataset/validation_report.json" in full_names
+    assert not any(name.startswith("dataset/batch_manifest") for name in full_names)
+    assert not any(name.startswith("dataset/quality_report") for name in full_names)
+    assert {
+        "dataset/ground_truth/documents.json",
+        "dataset/ground_truth/fields.json",
+        "dataset/ground_truth/classification.json",
+        "dataset/ground_truth/relationships.json",
+        "dataset/ground_truth/pages.json",
+    }.issubset(full_names)
+    assert not any(name.startswith("dataset/ground_truth/") and name.rsplit("/", 1)[-1] not in {
+        "documents.json", "fields.json", "classification.json", "relationships.json", "pages.json"
+    } for name in full_names)
+    assert all(name.startswith("dataset/") for name in full_names)
+
+    document_files = [
+        name for name in full_names
+        if name.startswith("dataset/documents/") and not name.endswith("/")
+    ]
+    assert document_files
+    assert all(
+        Path(name).name in {"manifest.json", "relationship.json"}
+        or Path(name).suffix.lower() in {".pdf", ".xml", ".jpg", ".jpeg", ".png"}
+        for name in document_files
+    )
+    assert any(name.endswith("_scan.pdf") for name in document_files)
+    assert any(name.endswith(".xml") for name in document_files)
+    assert any(name.endswith(".pdf") for name in document_files)
+    assert any(name.endswith(".jpg") for name in document_files)
+    assert any(name.endswith(".png") for name in document_files)
 
 
 def test_upload_manifest_preserves_adjustment_original_relationship(tmp_path, monkeypatch):
