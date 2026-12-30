@@ -110,9 +110,9 @@ def test_upload_manifest_preserves_adjustment_original_relationship(tmp_path, mo
     for item in package_manifest["documents"]:
         by_type.setdefault(item["document_type"], []).append(item)
 
-    original = by_type["vat_invoice"][0]
     adjustment = by_type["adjustment_invoice"][0]
-    assert adjustment["relationship"]["related_document_id"] == original["document_id"]
+    original_id = adjustment["relationship"]["related_document_id"]
+    original = next(item for item in by_type["vat_invoice"] if item["document_id"] == original_id)
 
     upload_archive = batch_dir.with_name(f"{batch_dir.name}-upload.zip")
     with zipfile.ZipFile(upload_archive) as upload:
