@@ -229,6 +229,8 @@ def main():
 
     dataset_id = args.name if args.name else f"thtax-dataset-seed{args.seed}"
     batch_dir = args.output / dataset_id
+    documents_dir = batch_dir / "documents"
+    documents_dir.mkdir(parents=True, exist_ok=True)
     seen_references: set[tuple[str, str]] = set()
 
     # Sinh Hóa đơn GTGT chuẩn MVP (vat_invoice)
@@ -240,7 +242,9 @@ def main():
             if errors:
                 raise SystemExit("; ".join(errors))
             seen_references.add((invoice.series, invoice.invoice_number))
-            write_bundle(invoice, batch_dir / invoice.document_id)
+            invoice_dir = documents_dir / invoice.document_id
+            write_bundle(invoice, invoice_dir)
+            add_xml_and_refresh_manifest(invoice_dir, filename="vat_invoice.xml")
             print(f"Generated VALID {invoice.document_id} -> {batch_dir}")
 
         if args.include_negative:
@@ -259,11 +263,13 @@ def main():
                     bad_inv.series = first_series
                     bad_inv.invoice_number = first_num
                 bad_errors = validate_invoice(bad_inv, seen_references=seen_references)
-                write_bundle(bad_inv, batch_dir / bad_inv.document_id, validation_errors=bad_errors)
+                bad_dir = documents_dir / bad_inv.document_id
+                write_bundle(bad_inv, bad_dir, validation_errors=bad_errors)
+                add_xml_and_refresh_manifest(bad_dir, filename="vat_invoice.xml")
                 print(f"Generated INVALID ({error_kind}) {bad_inv.document_id} -> {batch_dir}")
 
             for case in ("empty_pdf", "fake_pdf_text", "malformed_xml"):
-                write_corrupted_bundle(batch_dir / f"corrupted-{case}", case_name=case)
+                write_corrupted_bundle(documents_dir / f"corrupted-{case}", case_name=case)
                 print(f"Generated CORRUPTED {case} -> {batch_dir}")
 
     # Sinh các loại chứng từ mở rộng
