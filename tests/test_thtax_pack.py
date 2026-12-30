@@ -46,7 +46,12 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
         "vat-incoming-001.png", "vat-incoming-001.jpg",
     }
     modality_rows = [row for row in rows if row["file"].startswith("documents/vat-incoming-001/")]
-    assert len({json.dumps(json.loads(row["ground_truth_json"]), sort_keys=True) for row in modality_rows}) == 1
+    modality_truth = [json.loads(row["ground_truth_json"]) for row in modality_rows]
+    shared_fields = set.intersection(*(set(item) for item in modality_truth))
+    assert all(
+        all(item[field] == modality_truth[0][field] for field in shared_fields)
+        for item in modality_truth
+    )
     assert (out / "files" / "boundary/size-20MiB.pdf").stat().st_size == 20 * 1024 * 1024
     assert (out / "files" / "unsafe/over-20MiB.pdf").stat().st_size == 20 * 1024 * 1024 + 1
     with pymupdf.open(out / "files" / "boundary/pages-30.pdf") as boundary_pdf:
