@@ -23,6 +23,7 @@ from .extended_docs import create_extended_document, render_extended_pdf
 from .factory import create_sample_invoice, mutate_invoice
 from .model import Party
 from .registry import DOCUMENT_TYPE_REGISTRY
+from .extended_validation import validate_extended_document
 
 WATERMARK = "DỮ LIỆU GIẢ LẬP - KHÔNG CÓ GIÁ TRỊ PHÁP LÝ"
 OTHER_TAX_IDS = ("9977777777", "9988888888")
@@ -643,14 +644,28 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
             for index in range(count):
                 current_seed = next(next_seed)
                 document = create_extended_document(type_key, seed=current_seed)
-                if direction == "incoming":
-                    document.recipient_name = company["legal_name"]
-                    document.recipient_tax_code = company["tax_code"]
-                    document.recipient_address = company.get("address", "")
+                company_party = {
+                    "name": company["legal_name"],
+                    "tax_code": company["tax_code"],
+                    "address": company.get("address", ""),
+                }
+                if type_key in {"sales_invoice", "adjustment_invoice", "replacement_invoice"}:
+                    company_role = "recipient" if direction == "incoming" else "issuer"
+                elif type_key in {"state_budget_payment", "tax_notice", "fee_receipt"}:
+                    company_role = "recipient"
+                elif type_key == "pit_withholding":
+                    company_role = "issuer"
                 else:
-                    document.issuer_name = company["legal_name"]
-                    document.issuer_tax_code = company["tax_code"]
-                    document.issuer_address = company.get("address", "")
+                    raise ValueError(f"No company-role contract defined for {type_key}")
+                for field, value in company_party.items():
+                    setattr(document, f"{company_role}_{field}", value)
+
+                validation_errors = validate_extended_document(document)
+                if validation_errors:
+                    raise RuntimeError(
+                        f"Selected Core {type_key} failed validation: "
+                        + "; ".join(validation_errors)
+                    )
                 canonical = document.to_dict()
                 metadata = canonical.get("metadata", {})
                 selected_ground_truth = {
