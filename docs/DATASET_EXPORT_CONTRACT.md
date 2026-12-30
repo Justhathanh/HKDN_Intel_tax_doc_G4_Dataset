@@ -29,14 +29,14 @@ These are synthetic scenario semantics for testing relationships and calculation
 ## 4. Batch exports
 
 ### Full Dataset
-Contains generated source files, OCR derivatives, canonical data, Ground Truth, per-document manifests, batch manifest, validation report and dataset index. Use this for internal QA and evaluation.
+Contains generated source files, raster/scan derivatives, canonical data, Ground Truth, per-document manifests, batch manifest, validation report and dataset index. Use this for internal QA and evaluation.
 
 ### Upload Dataset
 Contains the selected input artifacts under their original `documents/`, `mixed/` and `duplicate/` paths. It may include the primary PDF/XML/image inputs and explicitly selected composite or duplicate test inputs. It excludes canonical JSON, per-document manifests, Ground Truth, labels, validation reports and generated scan/page derivatives. A single sanitized root `manifest.json` is included: it contains stable document/sample IDs, input paths, byte sizes, SHA-256 hashes and relationship references only. It does not contain expected field values, classification labels or validation outcomes. This preserves the mapping between an original invoice and its adjustment/replacement, and between a source and its intentional duplicate, without leaking answer keys. Every input artifact is byte-identical to its counterpart in the Full Dataset. Keep Full Dataset as the evaluation reference.
 
 ## 5. Scope labels
 
-Registry status remains independent from generator availability. A generated Extended sample is still marked unverified until its schema and business rules have been reviewed. Core/Pilot and Extended must not be conflated in reports.
+Registry status describes generator and internal contract support. The seven bounded synthetic profiles promoted to Supported – Core must pass canonical field validation, domain checks, PDF/XML rendering, Ground Truth consistency and package-integrity tests. `schema_verified=false`, `xml_schema_verified=false` and `digital_signature_created=false` remain independent: Supported – Core does not mean official tax XML, digital signature or legal issuance.
 
 
 ## Document folders and short filenames
