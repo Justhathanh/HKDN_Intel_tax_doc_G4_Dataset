@@ -64,7 +64,7 @@ def create_extended_document(doc_type: str, seed: int = 42) -> ExtendedDocument:
     buyer_name, buyer_addr, buyer_tax = rng.choice(BUYERS)
     issue_dt = (date(2026, 7, 1) + timedelta(days=rng.randint(0, 140))).isoformat()
     issue_day = date.fromisoformat(issue_dt)
-    source_day = issue_day - timedelta(days=20)
+    source_day = max(date(2026, 7, 1), issue_day - timedelta(days=20))
     source_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"thtax-source-{doc_type}-{seed}"))
     doc_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"thtax-ext-{doc_type}-{seed}"))
 
