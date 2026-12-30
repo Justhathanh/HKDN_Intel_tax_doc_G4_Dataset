@@ -193,14 +193,7 @@ def render_generate_tab(active: list[dict]) -> None:
     with right:
         st.subheader("2. Chọn loại chứng từ")
 
-        allow_unverified = st.checkbox(
-            "Cho phép sinh chứng từ chưa xác minh schema",
-            value=False,
-            help=(
-                "Cho phép tạo dữ liệu tham khảo cho các loại needs_review. "
-                "Các mẫu này không được xem là đã xác minh pháp lý."
-            ),
-        )
+        allow_unverified = False
 
         available_types = [
             key
@@ -234,7 +227,9 @@ def render_generate_tab(active: list[dict]) -> None:
                 st.write(spec.description)
                 st.caption(
                     f"Trạng thái: {spec.status} · "
-                    f"{'Core/MVP' if spec.in_mvp else 'Extended'}"
+                    f"{'Core/MVP' if spec.in_mvp else 'Extended'} · "
+                    f"Hồ sơ pháp lý: {spec.legal_profile_status} · "
+                    f"XML schema: {'verified' if spec.xml_schema_verified else 'nội bộ/chưa xác minh'}"
                 )
                 counts_by_type[type_key] = int(st.number_input(
                     "Số chứng từ hợp lệ",
