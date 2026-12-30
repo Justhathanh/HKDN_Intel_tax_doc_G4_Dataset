@@ -78,7 +78,24 @@ The public `relationship.json` preserves the relationship needed to resolve thes
 
 ## 5. Upload Dataset
 
-Upload Dataset is a separate clean-input archive. It contains only selected input artifacts under their original `documents/`, `mixed/` and `duplicate/` paths, plus a sanitized root `manifest.json`. It excludes canonical JSON, Ground Truth, labels, validation reports, per-document manifests, and generated scan/page derivatives. Its manifest contains stable IDs, input paths, byte sizes, SHA-256 hashes and relationship references only; it must not expose expected field values, classification labels or validation outcomes.
+Upload Dataset is a separate clean-input archive. It extracts to one `inputs/` directory plus a sanitized root `manifest.json`:
+
+```text
+inputs/
+├── <document-id>/
+│   ├── <document-id>.pdf
+│   ├── <document-id>_scan.pdf
+│   ├── <document-id>.jpg
+│   ├── <document-id>.png
+│   └── <document-id>.xml
+└── <other-document-id>/
+    └── <other-document-id>.<ext>
+manifest.json
+```
+
+All generated representations of the same logical document must be grouped in the same folder. The folder name is the stable document ID; artifact stems use that same ID (with `_scan` only for scan PDFs). Alternative layouts that cannot share the same extension are separate document IDs, not colliding files. Related and duplicate documents retain explicit relationships in the sanitized manifest. Never flatten the archive into `SAMPLE-xxxxx.ext` files.
+
+Upload ZIP excludes canonical JSON, Ground Truth, answer labels, validation reports, per-document manifests, and generated derivatives that are not intended as system inputs. Its manifest contains stable IDs, grouped input paths, byte sizes, SHA-256 hashes and relationship references only; it must not expose expected field values, classification labels or validation outcomes.
 
 Every input artifact must be byte-identical to its counterpart in the Full Dataset. Use Upload Dataset as system input and Full Dataset as the evaluation reference.
 
