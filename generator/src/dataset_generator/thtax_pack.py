@@ -22,6 +22,7 @@ from .exporters import _register_fonts, export_pdf, write_bundle
 from .extended_docs import create_extended_document, render_extended_pdf
 from .factory import create_sample_invoice, mutate_invoice
 from .model import Party
+from .registry import DOCUMENT_TYPE_REGISTRY
 
 WATERMARK = "DỮ LIỆU GIẢ LẬP - KHÔNG CÓ GIÁ TRỊ PHÁP LÝ"
 OTHER_TAX_IDS = ("9977777777", "9988888888")
@@ -478,11 +479,21 @@ def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[
                 )
 
 
-def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42) -> Path:
+def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42, selected_types: list[str] | None = None) -> Path:
     """Sinh bộ kiểm thử cho một pháp nhân. Trả về thư mục; ZIP upload và ZIP đầy đủ nằm cạnh nó."""
-    if count < 2:
-        raise ValueError("count phải từ 2 trở lên")
-    name = f"thtax-{company['id']}-seed{seed}-n{count}"
+    if count < 1:
+        raise ValueError("count phải từ 1 trở lên")
+    if selected_types is not None:
+        selected_types = list(dict.fromkeys(selected_types))
+        invalid_types = [
+            key for key in selected_types
+            if key not in DOCUMENT_TYPE_REGISTRY
+            or DOCUMENT_TYPE_REGISTRY[key].status != "supported"
+        ]
+        if not selected_types or invalid_types:
+            raise ValueError(f"Loại chứng từ không hợp lệ hoặc chưa supported: {invalid_types or selected_types}")
+    selected_label = "-".join(sorted(selected_types or ["legacy-acceptance"]))
+    name = f"thtax-{company['id']}-seed{seed}-n{count}-{selected_label}"
     out = Path(output_root) / name
     if out.exists():
         shutil.rmtree(out)
@@ -507,6 +518,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
         duplicate_of: str = "",
         scenario_id: str = "",
         available_fields: set[str] | None = None,
+        expected_document_type_override: str | None = None,
     ):
         observed_values = truth(inv) if inv else {}
         expected_values = ground_truth if ground_truth is not None else observed_values
@@ -519,7 +531,10 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
                 key: value for key, value in expected_values.items()
                 if key in available_fields
             }
-        if case.startswith("business_invalid_"):
+        if expected_document_type_override:
+            document_type = expected_document_type_override
+            expected_triage = "ACCEPT"
+        elif case.startswith("business_invalid_"):
             error_kind = case.removeprefix("business_invalid_")
             document_type = "vat_invoice"
             expected_triage = INVALID_TRIAGE.get(error_kind, "NEEDS_RESUBMISSION")
@@ -552,6 +567,32 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
         })
 
     next_seed = iter(range(seed * 1000, seed * 1000 + 100_000))
+
+    def extended_xml(document: dict) -> bytes:
+        """Serialize a synthetic canonical record to an internal, non-official XML format."""
+        root = ET.Element("SyntheticTaxDocument", {
+            "document_type": str(document.get("document_type", "unknown")),
+            "schema_verified": "false",
+        })
+
+        def append_value(parent, key: str, value):
+            safe_key = re.sub(r"[^A-Za-z0-9_.-]", "_", str(key))
+            node = ET.SubElement(parent, safe_key or "field")
+            if isinstance(value, dict):
+                for child_key, child_value in sorted(value.items()):
+                    append_value(node, child_key, child_value)
+            elif isinstance(value, list):
+                for child_value in value:
+                    append_value(node, "Item", child_value)
+            elif value is not None:
+                node.text = str(value)
+
+        for key, value in sorted(document.items()):
+            if key != "document_type":
+                append_value(root, key, value)
+        ET.indent(root)
+        return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
     with tempfile.TemporaryDirectory() as tmp:
         for direction in ("incoming", "outgoing"):
             for i in range(count):
@@ -581,6 +622,48 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
                     rel = f"documents/{doc_id}/{doc_id}{suffix}"
                     shutil.copy(bundle / source, path_of(rel))
                     record(rel, case, "extract", inv, direction, "A")
+
+    # Explicitly selected Core document types: one canonical record -> PDF, PNG and XML.
+    # VAT is already covered by the acceptance baseline above.
+    for type_key in (selected_types or []):
+        if type_key == "vat_invoice":
+            continue
+        for direction in ("incoming", "outgoing"):
+            for index in range(count):
+                current_seed = next(next_seed)
+                document = create_extended_document(type_key, seed=current_seed)
+                if direction == "incoming":
+                    document.recipient_name = company["legal_name"]
+                    document.recipient_tax_code = company["tax_code"]
+                    document.recipient_address = company.get("address", "")
+                else:
+                    document.issuer_name = company["legal_name"]
+                    document.issuer_tax_code = company["tax_code"]
+                    document.issuer_address = company.get("address", "")
+                canonical = document.to_dict()
+                logical_id = f"{type_key}-selected-{direction}-{index + 1:03d}"
+                pdf_rel = f"documents/{logical_id}/{logical_id}.pdf"
+                png_rel = f"documents/{logical_id}/{logical_id}.png"
+                xml_rel = f"documents/{logical_id}/{logical_id}.xml"
+
+                render_extended_pdf(document, path_of(pdf_rel))
+                with pymupdf.open(files / pdf_rel) as rendered:
+                    if rendered.page_count < 1:
+                        raise RuntimeError(f"Generated PDF has no pages: {pdf_rel}")
+                    pixmap = rendered[0].get_pixmap(matrix=pymupdf.Matrix(2, 2), alpha=False)
+                    pixmap.save(path_of(png_rel))
+                path_of(xml_rel).write_bytes(extended_xml(canonical))
+
+                for rel, layout in ((pdf_rel, "PDF"), (png_rel, "PNG"), (xml_rel, "XML")):
+                    record(
+                        rel,
+                        "selected_core",
+                        "extract",
+                        direction=direction,
+                        layout=layout,
+                        ground_truth=canonical,
+                        expected_document_type_override=type_key,
+                    )
 
     # Controlled business-invalid examples retain the original values as Ground Truth.
     # The rendered input contains exactly the named mutation.
