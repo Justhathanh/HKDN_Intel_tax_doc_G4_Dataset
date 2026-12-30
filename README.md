@@ -189,7 +189,9 @@ dataset/
 └── validation_report.json
 ```
 
-Mỗi chứng từ có một thư mục riêng; mọi định dạng của cùng chứng từ nằm chung thư mục và dùng chung document ID. Layout B chỉ là biến thể PDF, không tạo document folder riêng. Streamlit THTAX Acceptance và CLI dùng chung `build_pack()`, vì vậy cùng seed/cấu hình sẽ áp dụng cùng quy tắc cấu trúc và kiểm định.
+Trong tab **THTAX Acceptance**, người dùng chọn trực tiếp các loại chứng từ có trạng thái `supported` (giống cơ chế multiselect ở tab General) và số chứng từ cho mỗi loại/mỗi chiều incoming-outgoing. Không chọn ngẫu nhiên loại chứng từ. VAT Invoice được giữ làm baseline acceptance; các loại được chọn khác được tạo rõ ràng từ canonical record, mỗi chứng từ có đủ `PDF + PNG + XML` trong cùng thư mục. XML của các profile mở rộng là XML nội bộ tổng hợp, không phải schema chính thức và không mặc nhiên được THTAX parser hiện tại hỗ trợ.
+
+Mỗi chứng từ có một thư mục riêng; mọi định dạng của cùng chứng từ nằm chung thư mục và dùng chung document ID. Layout B chỉ là biến thể PDF, không tạo document folder riêng. Streamlit THTAX Acceptance và CLI dùng chung `build_pack()`; Streamlit truyền danh sách loại được chọn vào builder, còn CLI không truyền danh sách thì giữ chế độ acceptance mặc định.
 
 ### Chạy bằng tham số
 
