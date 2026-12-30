@@ -649,12 +649,23 @@ def render_thtax_tab(active: list[dict]) -> None:
 
             st.session_state["thtax_pack_path"] = str(out)
             st.session_state["thtax_pack_company_id"] = company["id"]
+            st.session_state["thtax_pack_config"] = {
+                "selected_types": sorted(selected_types),
+                "count": int(count),
+                "seed": int(seed),
+            }
             st.success("Đã tạo bộ kiểm thử thành công.")
         except Exception as exc:
             st.error(f"Không thể tạo bộ dữ liệu: {exc}")
 
+    current_pack_config = {
+        "selected_types": sorted(selected_types),
+        "count": int(count),
+        "seed": int(seed),
+    }
     if (
         st.session_state.get("thtax_pack_company_id") == company["id"]
+        and st.session_state.get("thtax_pack_config") == current_pack_config
         and st.session_state.get("thtax_pack_path")
     ):
         out = Path(st.session_state["thtax_pack_path"])
