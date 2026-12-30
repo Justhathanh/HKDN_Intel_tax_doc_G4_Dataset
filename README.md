@@ -43,7 +43,7 @@ Hóa đơn GTGT mẫu được tổ chức theo các vùng thông tin chính:
 
 Các trường có điều kiện phải được mô hình hóa theo đúng trường hợp áp dụng; không mặc định mọi hóa đơn đều phải có chữ ký số người mua hoặc mã cơ quan thuế.
 
-### 2.4. Các profile chứng từ Supported – Core
+### 2.3. Các profile chứng từ Supported – Core
 
 | Profile | Phạm vi generator | Contract chính |
 |---|---|---|
@@ -60,7 +60,7 @@ Các trường có điều kiện phải được mô hình hóa theo đúng tr�
 
 Supported – Core chỉ xác nhận khả năng sinh dữ liệu tổng hợp và vượt qua contract nội bộ. XML hiện dùng `thtax-synthetic-internal-v1`, chưa phải XSD thuế chính thức; không tạo chữ ký số thật, mã xác thực cơ quan thuế hoặc xác nhận thanh toán/Kho bạc.
 
-### 2.5. Nguyên tắc dữ liệu
+### 2.4. Nguyên tắc dữ liệu
 
 
 - PDF, XML nội bộ, canonical data, Ground Truth và manifest của cùng một chứng từ phải liên kết với cùng một nguồn dữ liệu chuẩn.
@@ -69,7 +69,7 @@ Supported – Core chỉ xác nhận khả năng sinh dữ liệu tổng hợp v
 - Mẫu hợp lệ và mẫu lỗi phải có trạng thái/nhãn rõ ràng; không trộn mẫu lỗi vào tập dữ liệu hợp lệ.
 - Dữ liệu định danh, mã số thuế và thông tin doanh nghiệp đều là dữ liệu giả lập.
 
-### 2.6. Giới hạn pháp lý và schema
+### 2.5. Giới hạn pháp lý và schema
 
 PDF là **bản thể hiện giả lập phục vụ kiểm thử**, không phải hóa đơn điện tử được phát hành hợp pháp. XML hiện tại là định dạng nội bộ phục vụ kiểm thử tích hợp; chưa được xác nhận là schema XML hóa đơn điện tử chính thức. Không được mô tả XML là hợp lệ theo chuẩn cơ quan thuế nếu chưa có schema chính thức, phiên bản, nguồn và kiểm thử tương ứng.
 
