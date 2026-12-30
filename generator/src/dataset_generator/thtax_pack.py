@@ -921,7 +921,7 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
     if upload_archive is None:
         upload_archive = pack_dir.parent / f"{pack_dir.name}-upload.zip"
     upload_errors = []
-    document_ids = {row["file"]: _document_id_for_row(row) for row in rows}
+    document_ids = _document_id_map(rows)
     try:
         with zipfile.ZipFile(upload_archive) as archive:
             upload_names = archive.namelist()
@@ -958,6 +958,17 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
                     for input_path, source_path in expected_upload_paths.items()
                 }
                 sample_ids = {item.get("sample_id") for item in sample_rows}
+                identity_ok = all(
+                    isinstance(item.get("document_id"), str)
+                    and item["document_id"]
+                    and not item["document_id"].startswith("DOC-")
+                    and len(PurePosixPath(item.get("input_path", "")).parts) == 3
+                    and PurePosixPath(item["input_path"]).parts[0] == "inputs"
+                    and PurePosixPath(item["input_path"]).parts[1] == item["document_id"]
+                    for item in sample_rows
+                )
+                if not identity_ok:
+                    upload_errors.append("document IDs and input folder names are not semantic or do not match")
                 relation_targets = [
                     item.get("duplicate_of_sample_id")
                     for item in sample_rows
