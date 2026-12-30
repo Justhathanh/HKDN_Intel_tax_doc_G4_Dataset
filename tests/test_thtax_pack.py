@@ -234,7 +234,10 @@ def test_same_seed_reproduces_expected_values(tmp_path):
 
 
 def test_selected_core_types_export_pdf_png_xml_for_each_document(tmp_path):
-    selected = ["sales_invoice", "adjustment_invoice"]
+    selected = [
+        "sales_invoice", "adjustment_invoice", "replacement_invoice",
+        "pit_withholding", "fee_receipt", "state_budget_payment", "tax_notice",
+    ]
     out = build_pack(
         COMPANY,
         tmp_path,
@@ -251,8 +254,7 @@ def test_selected_core_types_export_pdf_png_xml_for_each_document(tmp_path):
     assert manifest["selected_document_types"] == selected
     assert manifest["input_contract"]["xml_mapping_version"] == "synthetic-tax-document-v1"
     assert manifest["input_contract"]["xml_profiles"] == {
-        "sales_invoice": "synthetic-tax-document-v1",
-        "adjustment_invoice": "synthetic-tax-document-v1",
+        type_key: "synthetic-tax-document-v1" for type_key in selected
     }
     assert {row["expected_document_type"] for row in selected_rows} == set(selected)
     assert not any(
@@ -281,13 +283,14 @@ def test_selected_core_types_export_pdf_png_xml_for_each_document(tmp_path):
 
     with zipfile.ZipFile(out.with_suffix(".zip")) as archive:
         names = set(archive.namelist())
-        for document in json.loads(
+        full_documents = json.loads(
             archive.read("dataset/ground_truth/documents.json").decode("utf-8")
-        ):
+        )
+        assert len(full_documents) == len(selected) * 2
+        for document in full_documents:
             paths = document["artifacts"]
-            if any("/sales_invoice" in path or "/adjustment_invoice" in path for path in paths):
-                assert {Path(path).suffix.lower() for path in paths} == {".pdf", ".png", ".xml"}
-                assert all(f"dataset/{path}" in names for path in paths)
+            assert {Path(path).suffix.lower() for path in paths} == {".pdf", ".png", ".xml"}
+            assert all(f"dataset/{path}" in names for path in paths)
 
     with zipfile.ZipFile(tmp_path / f"{out.name}-upload.zip") as archive:
         manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
