@@ -242,6 +242,8 @@ def test_selected_core_types_export_pdf_png_xml_for_each_document(tmp_path):
         seed=29,
         selected_types=selected,
     )
+    assert len(out.name) <= 64
+    assert out.name.startswith("thtax-company-a-s29-n1-")
     rows = read_expected(out)
     selected_rows = [row for row in rows if row["case"] == "selected_core"]
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
