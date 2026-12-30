@@ -2,9 +2,15 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
+import json
+import hashlib
+import xml.etree.ElementTree as ET
+import pymupdf
 
 from dataset_generator.extended_docs import create_extended_document
 from dataset_generator.extended_validation import validate_extended_document
+from dataset_generator.bundle_tools import add_xml_and_refresh_manifest
+from dataset_generator.registry import DOCUMENT_TYPE_REGISTRY
 
 
 def make_document(**overrides):
@@ -210,3 +216,89 @@ def test_pit_withholding_requires_circular_91_identifier_and_amounts():
     errors = validate_extended_document(document)
     assert "PIT withholding serial must use CTYYAA format" in errors
     assert "withheld_tax cannot exceed taxable_income" in errors
+
+
+@pytest.mark.parametrize("doc_type", [
+    "sales_invoice",
+    "adjustment_invoice",
+    "replacement_invoice",
+    "state_budget_payment",
+    "tax_notice",
+    "fee_receipt",
+    "pit_withholding",
+])
+def test_core_bundle_pdf_xml_ground_truth_and_manifest_are_consistent(doc_type, tmp_path):
+    document = create_extended_document(doc_type, seed=20261230)
+    assert validate_extended_document(document) == []
+
+    out_dir = tmp_path / document.document_id
+    from dataset_generator.extended_docs import write_extended_bundle
+    write_extended_bundle(document, out_dir, seed=20261230)
+    xml_path = add_xml_and_refresh_manifest(out_dir, f"{doc_type}.xml")
+
+    with pymupdf.open(out_dir / "document.pdf") as pdf:
+        pdf_text = "\n".join(page.get_text() for page in pdf)
+    assert "DỮ LIỆU TỔNG HỢP - KHÔNG PHẢI CHỨNG TỪ ĐÃ PHÁT HÀNH" in pdf_text
+    assert "CHỮ KÝ SỐ / MÃ XÁC THỰC: KHÔNG ĐƯỢC TẠO" in pdf_text
+
+    xml_root = ET.parse(xml_path).getroot()
+    assert xml_root.tag == "SyntheticTaxDocument"
+    assert xml_root.attrib["schemaStatus"] == "unverified"
+    assert xml_root.findtext("DocumentType") == doc_type
+
+    ground_truth = json.loads((out_dir / "ground_truth.json").read_text(encoding="utf-8"))
+    manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+    spec = DOCUMENT_TYPE_REGISTRY[doc_type]
+    assert ground_truth["document_label"] == "core_synthetic"
+    assert ground_truth["generator_status"] == "supported"
+    assert ground_truth["in_mvp"] is True
+    assert ground_truth["schema_verified"] is False
+    assert ground_truth["digital_signature_created"] is False
+    for field_name in spec.required_fields:
+        assert field_name in ground_truth["fields"]
+        assert ground_truth["fields"][field_name]["present"] is True
+
+    assert manifest["generator_status"] == "supported"
+    assert manifest["validation_status"] == "core_synthetic_passed"
+    assert manifest["xml_schema_verified"] is False
+    assert manifest["digital_signature_created"] is False
+    xml_record = manifest["artifacts"][xml_path.name]
+    assert xml_record["sha256"] == hashlib.sha256(xml_path.read_bytes()).hexdigest()
+
+
+def test_state_budget_payment_rejects_payment_line_total_mismatch():
+    document = create_extended_document("state_budget_payment", seed=20261230)
+    document.metadata["payment_lines"][0]["amount"] += Decimal("1")
+    errors = validate_extended_document(document)
+    assert "payment_lines total does not match total_amount" in errors
+
+
+def test_tax_notice_rejects_obligation_total_mismatch():
+    document = create_extended_document("tax_notice", seed=20261230)
+    document.metadata["tax_obligations"][0]["amount"] += Decimal("1")
+    errors = validate_extended_document(document)
+    assert "tax_obligations total does not match total_due" in errors
+
+
+def test_adjustment_invoice_requires_real_source_reference_fields():
+    document = create_extended_document("adjustment_invoice", seed=20261230)
+    document.metadata.pop("references_document_id")
+    document.metadata["adjustment_delta_signed"] = Decimal("0")
+    errors = validate_extended_document(document)
+    assert any("references_document_id" in error for error in errors)
+    assert "increase adjustment must have a positive signed delta" in errors
+
+
+def test_sales_invoice_requires_direct_tax_method():
+    document = create_extended_document("sales_invoice", seed=20261230)
+    document.metadata["tax_method"] = "Khấu trừ"
+    errors = validate_extended_document(document)
+    assert "sales_invoice tax_method must be direct method" in errors
+
+
+def test_pit_withholding_requires_recipient_tax_or_citizen_identifier():
+    document = create_extended_document("pit_withholding", seed=20261230)
+    document.recipient_tax_code = ""
+    document.metadata.pop("citizen_id")
+    errors = validate_extended_document(document)
+    assert "individual_tax_code or citizen_id is required" in errors
