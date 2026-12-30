@@ -283,6 +283,7 @@ def test_tax_notice_rejects_obligation_total_mismatch():
 def test_adjustment_invoice_requires_real_source_reference_fields():
     document = create_extended_document("adjustment_invoice", seed=20261230)
     document.metadata.pop("references_document_id")
+    document.metadata["adjustment_direction"] = "increase"
     document.metadata["adjustment_delta_signed"] = Decimal("0")
     errors = validate_extended_document(document)
     assert any("references_document_id" in error for error in errors)
