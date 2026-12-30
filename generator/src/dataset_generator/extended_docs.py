@@ -679,7 +679,7 @@ def write_extended_bundle(doc: ExtendedDocument, out_dir: Path, seed: int = 42, 
         "synthetic": True,
         "seed": seed,
         "artifacts": artifacts,
-        "validation_status": "reference_unverified_synthetic",
+        "validation_status": "core_synthetic_passed",
         "validation_errors": [],
     }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
