@@ -520,7 +520,11 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
         available_fields: set[str] | None = None,
         expected_document_type_override: str | None = None,
     ):
-        observed_values = truth(inv) if inv else {}
+        observed_values = (
+            ground_truth or {}
+            if expected_document_type_override
+            else truth(inv) if inv else {}
+        )
         expected_values = ground_truth if ground_truth is not None else observed_values
         if available_fields is not None:
             observed_values = {
