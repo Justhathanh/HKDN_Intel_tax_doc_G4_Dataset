@@ -20,30 +20,34 @@ The published text of Decree 254 Article 10 identifies core invoice content incl
 - [Circular 91/2026/TT-BTC — Government legal portal](https://vanban.chinhphu.vn/?classid=1&docid=219006&orggroupid=4&pageid=27160)
 - [Decision 1233/QĐ-CT — text and annex reference](https://thuvienphapluat.vn/van-ban/Thue-Phi-Le-Phi/Quyet-dinh-1233-QD-CT-2026-thanh-phan-chua-du-lieu-nghiep-vu-hoa-don-chung-tu-dien-tu-722644.aspx)
 
-## Verified document-specific references (30/12/2026)
+## Supported Core synthetic profiles (checked 30/12/2026)
 
-| Document type | Reference confirmed | Implemented baseline in this branch | Remaining before Core |
-|---|---|---|---|
-| Sales invoice | Circular 91 Appendix V identifies display form 02/BH for sellers using the direct VAT method. | Generator now labels the reference form as 02/BH and retains seller, buyer, item and total data. | Full mandatory/conditional field matrix, authoritative XML mapping and template validation. |
-| PIT withholding certificate | Decree 254 Article 23 lists the certificate identity, payer/payee details, income/payment period, taxable income, compulsory insurance, eligible charitable contributions and withheld tax. Circular 91 Appendix II identifies 03/TNCN; certificate series is six characters (CT + year + two letters) and its sequence is up to eight digits. | Generator now uses 03/TNCN, CT26AA-style series and an eight-digit sequence; the listed income/deduction/recipient fields are represented and structurally validated. | Official display template and digital-signature workflow are not implemented; conditional recipient identity/nationality cases still need full acceptance coverage. |
-| Fee receipt | Decree 254 Article 23 lists receipt name/template/series/number, collector name and tax ID, revenue type, amount in numbers and words, issue date and digital signature. Circular 91 Appendix II defines EBL01/EBL02 template codes and five-character series; Appendix V lists CTT50 and 01/PLPĐT display types. | Generator uses an EBL02 reference code, YYTAA-style serial and an eight-digit receipt number; validates the number and maps collector tax ID. | Exact receipt subtype applicability, official visual template, digital signature and domain-specific fee catalog remain unverified. |
-| Adjustment / replacement invoice | These remain invoice scenarios and must reference the original. The generator already records the original document ID and distinguishes signed adjustment deltas from replacement totals. | Root manifest and Ground Truth preserve the original/dependent link; adjustment and replacement are generated as separate documents. | Complete legal procedure/required wording, original eligibility, full amended/replacement cases and authoritative schema. |
-| State-budget payment | This is a Treasury/payment document, not an invoice or fee receipt under the Decree 254 receipt list. | Generator carries payment date, Treasury account, chapter, sub-item, tax period and bank reference fields. | The governing Treasury instrument, official form and payment-code rules must be reviewed before Core. |
-| Tax notice | Tax notices are authority-issued administrative documents with multiple notice subtypes, not one universal invoice schema. | Generator creates a clearly marked synthetic notice with issuer, taxpayer, notice reference, content and deadline. | Pin the notice subtype and the authority's exact legal form before schema promotion. |
+The seven profiles below are **Supported – Core for synthetic generation and internal contract validation**. This status does not certify an official XML/XSD mapping, digital signature, tax-authority authentication code, or legal issuance. The generated PDF/XML are marked as synthetic.
 
-The PIT and fee identifiers above are format-level corrections, not a claim that their PDF output is an official issued certificate or receipt. Every generated page remains explicitly marked as synthetic. No real digital signature or tax-authority code is generated.
+| Document type | Bounded profile implemented | Scope boundary |
+|---|---|---|
+| Sales invoice | Sales invoice reference display `02/BH`, for the direct VAT method; seller, buyer when supplied, line items, invoice identity, payment method and total. | This is a bounded display profile, not a claim that `02/BH` applies to every seller or tax method. |
+| Adjustment invoice | A linked adjustment to a VAT or sales invoice; original document ID/series/number/date; reason; increase/decrease direction; signed delta; post-adjustment total. | The batch must generate and retain a real source document. No standalone adjustment is treated as legally issued. |
+| Replacement invoice | A linked replacement referencing the source invoice ID/series/number/date and reason; replacement total supersedes, not adds to, the source total. | The source and replacement remain separate logical documents. The generator does not assert all legal eligibility/procedure cases. |
+| State-budget payment | Synthetic payment instruction profile based on model 02 / `C1-02/NS`, including payer, authorized payer, Treasury, receiving agency, payment method, payment-line codes and amounts. | This is a payment document, not a sales invoice. It does not simulate a bank/Treasury confirmation or proof of settlement. |
+| Tax notice | Narrow profile for Tax Obligation Notice `01/NVT`, used by the Tax Department from tax period November 2026. | It does not represent every type of notice issued by tax authorities. |
+| Fee receipt | Synthetic electronic fee/charge receipt using the `EBL02` identifier profile, receipt number, collector/payer, revenue type, amount and amount in words. | No real digital signature or tax-authority validation is generated. The display layout is a synthetic test rendering. |
+| PIT withholding certificate | Synthetic `03/TNCN` profile with payer/withholding organization, individual identity, income period/type, taxable income, compulsory insurance, eligible charitable contributions and withheld tax. | No real digital signature is generated. Recipient tax code or citizen identity data are synthetic test values. |
 
+The Registry `supported` + `in_mvp=true` state means the generator, canonical field contract, validation and package path are implemented for these bounded synthetic profiles. The independent flags `schema_verified=false`, `xml_schema_verified=false` and `digital_signature_created=false` remain authoritative.
 ## Official references added
 
 - [Government Policy Portal — electronic certificate and receipt content under Decree 254 (16/07/2026)](https://xaydungchinhsach.chinhphu.vn/nhung-luu-y-khi-lap-chung-tu-dien-tu-119260716144542009.htm)
 - [Circular 91/2026/TT-BTC — signed PDF on the Government portal](https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/7/91-btc.signed.pdf) — Appendix II, pages 37–38: certificate/receipt identifiers; Appendix V, page 78: reference display types.
 - [Government portal record — Circular 91/2026/TT-BTC](https://vanban.chinhphu.vn/?classid=1&docid=219006&orggroupid=4&pageid=27160)
+- [Government portal record — Decree 347/2025/NĐ-CP (Treasury administrative procedures)](https://vanban.chinhphu.vn/?classid=1&docid=216379&pageid=27160&typegroupid=4)
+- [Tax Department notice — 01/NVT used from tax period November 2026 (published 15/12/2026)](https://khanhhoa.gdt.gov.vn/)
 
-## Not yet approved
+## Explicitly not claimed
 
-- Exact XSD/message files and complete XML element mapping for each supported invoice type.
-- Exact THTAX Core mandatory fields and API contract version.
-- Applicability of legacy standards to each specific invoice profile.
-- Tax-rate rules and exceptions for the generated business scenarios.
+- The repository does not contain authoritative XSD/message files for the seven profiles.
+- `thtax-synthetic-internal-v1` is an internal interchange representation only.
+- No real digital signature, tax-authority authentication code, bank confirmation or Treasury settlement is generated.
+- The profiles do not claim to cover every legal variation, special case or administrative procedure.
 
-Do not mark XML as legally/schema valid until the actual schema file, source, version and validation tests are checked into the repository. Do not generate tax authority codes or signatures.
+Do not change `xml_schema_verified` to true until the authoritative schema artifact, source, version and validation tests are checked into the repository. Do not generate tax-authority codes or real signatures.
