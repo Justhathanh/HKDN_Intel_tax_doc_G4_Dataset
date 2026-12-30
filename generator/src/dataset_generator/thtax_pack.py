@@ -444,7 +444,7 @@ def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[
             ):
                 naming_errors.append(name)
             if not re.fullmatch(
-                r"(?:tax_invoice|sales_invoice|adjustment_invoice|replacement_invoice|pit_withholding|fee_receipt|state_budget_payment|tax_notice|submission_receipt|unknown_document|invalid_input|document)\\d{3}",
+                r"(?:tax_invoice|sales_invoice|adjustment_invoice|replacement_invoice|pit_withholding|fee_receipt|state_budget_payment|tax_notice|submission_receipt|unknown_document|invalid_input|document)\d{3}",
                 folder,
             ):
                 naming_errors.append(name)
@@ -1018,10 +1018,10 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
                     and PurePosixPath(item["input_path"]).parts[0] == "inputs"
                     and PurePosixPath(item["input_path"]).parts[1] == item["document_id"]
                     and (
-                        re.fullmatch(r"DUP-\\d{3}", item["document_id"]) is not None
-                        or re.fullmatch(r"mixed\\d{3}", item["document_id"]) is not None
+                        re.fullmatch(r"DUP-\d{3}", item["document_id"]) is not None
+                        or re.fullmatch(r"mixed\d{3}", item["document_id"]) is not None
                         or re.fullmatch(
-                            r"(?:tax_invoice|sales_invoice|adjustment_invoice|replacement_invoice|pit_withholding|fee_receipt|state_budget_payment|tax_notice|submission_receipt|unknown_document|invalid_input|document)\\d{3}",
+                            r"(?:tax_invoice|sales_invoice|adjustment_invoice|replacement_invoice|pit_withholding|fee_receipt|state_budget_payment|tax_notice|submission_receipt|unknown_document|invalid_input|document)\d{3}",
                             item["document_id"],
                         ) is not None
                     )
