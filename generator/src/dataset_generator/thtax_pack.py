@@ -849,17 +849,22 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
         for _ in range(31):
             doc.new_page()
         doc.save(path_of("unsafe/31-pages.pdf"))
+    # Build the size-boundary fixture independently of the selected document types.
+    # Non-VAT selections still need the shared upload-safety acceptance corpus.
+    with pymupdf.open() as boundary_doc:
+        boundary_doc.new_page()
+        source_bytes = boundary_doc.tobytes()
+    size_limit = 20 * 1024 * 1024
+    if len(source_bytes) >= size_limit:
+        raise RuntimeError("Minimal boundary PDF is unexpectedly larger than 20 MiB")
+    exact_size_pdf = source_bytes + (b" " * (size_limit - len(source_bytes)))
+
     if include_vat_baseline:
         # Exercise exact input limits and just-over-limit cases with valid invoice content.
         boundary_invoice = invoice_for(company, "incoming", next(next_seed))
         with tempfile.TemporaryDirectory() as boundary_tmp:
             boundary_source = Path(boundary_tmp) / "boundary-source.pdf"
             export_pdf(boundary_invoice, boundary_source)
-            size_limit = 20 * 1024 * 1024
-            source_bytes = boundary_source.read_bytes()
-            if len(source_bytes) >= size_limit:
-                raise RuntimeError("Rendered boundary PDF is unexpectedly larger than 20 MiB")
-            exact_size_pdf = source_bytes + (b" " * (size_limit - len(source_bytes)))
             path_of("boundary/size-20MiB.pdf").write_bytes(exact_size_pdf)
             record(
                 "boundary/size-20MiB.pdf",
