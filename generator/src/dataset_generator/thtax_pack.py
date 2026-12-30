@@ -199,6 +199,161 @@ def receipt(path: Path, layout: str, company: dict, number: int, status: str) ->
     text_pdf(path, lines)
 
 
+def _document_id_for_row(row: dict) -> str:
+    """Stable folder identity shared by all representations of one logical document."""
+    rel = PurePosixPath(row["file"])
+    parts = rel.parts
+    name = rel.name
+    if row.get("case") == "mixed_pack":
+        return f"mixed-{rel.stem}"
+    if row.get("case") == "duplicate":
+        return "DUP-001"
+    if row.get("case") == "related_pair":
+        return "PAIR-001"
+    if parts[0] == "documents":
+        return parts[1]
+    if parts[0] == "business-invalid":
+        return f"invalid-{rel.stem}"
+    if parts[0] == "entity":
+        return "entity-mismatch-001"
+    if parts[0] == "receipt":
+        return f"receipt-{rel.stem}"
+    if parts[0] == "notice":
+        return f"tax-notice-{rel.stem}"
+    if parts[0] == "unknown":
+        return f"unknown-{rel.stem}"
+    if parts[0] == "unsafe":
+        return f"unsafe-{rel.stem}"
+    if parts[0] == "boundary":
+        return f"boundary-{rel.stem}"
+    return f"{rel.parent.name}-{rel.stem}"
+
+
+def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[str, str],
+                                hashes: dict[str, str], report: dict) -> None:
+    """Write the published Full Dataset ZIP with document-centric paths and separate GT catalogs."""
+    archive_path = out.with_suffix(".zip")
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp) / "dataset"
+        docs_dir, mixed_dir, duplicate_dir, gt_dir = (
+            root / "documents", root / "mixed", root / "duplicate", root / "ground_truth"
+        )
+        for directory in (docs_dir, mixed_dir, duplicate_dir, gt_dir):
+            directory.mkdir(parents=True, exist_ok=True)
+
+        artifact_paths: dict[str, str] = {}
+        grouped: dict[str, list[dict]] = {}
+        for row in rows:
+            doc_id = document_ids[row["file"]]
+            grouped.setdefault(doc_id, []).append(row)
+            suffix = Path(row["file"]).suffix.lower()
+            if row.get("case") == "mixed_pack":
+                rel = f"mixed/{doc_id}/{doc_id}{suffix}"
+                target = root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(out / "files" / row["file"], target)
+            elif row.get("case") == "duplicate":
+                rel = f"duplicate/{doc_id}/{doc_id}{suffix}"
+                target = root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(out / "files" / row["file"], target)
+                relationship = {
+                    "sample_id": row["sample_id"],
+                    "duplicate_of_sample_id": next(
+                        (item["sample_id"] for item in rows if item["file"] == row.get("duplicate_of")), None
+                    ),
+                    "source_file": row.get("duplicate_of", ""),
+                    "sha256": hashes[row["file"]],
+                }
+                (target.parent / "relationship.json").write_text(
+                    json.dumps(relationship, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+                artifact_paths[row["file"]] = rel
+            else:
+                rel = f"documents/{doc_id}/{doc_id}{suffix}"
+                target = root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(out / "files" / row["file"], target)
+            artifact_paths[row["file"]] = rel
+
+        for doc_id, items in grouped.items():
+            if items[0].get("case") == "mixed_pack":
+                pdf_rel = artifact_paths[items[0]["file"]]
+                (root / pdf_rel).parent.joinpath("manifest.json").write_text(
+                    json.dumps({"document_id": doc_id, "artifacts": [pdf_rel]}, indent=2),
+                    encoding="utf-8",
+                )
+
+        documents_gt = []
+        fields_gt = []
+        classification_gt = []
+        relationships_gt = []
+        pages_gt = []
+        index_rows = []
+        for doc_id, items in sorted(grouped.items()):
+            paths = [artifact_paths[item["file"]] for item in items]
+            documents_gt.append({"document_id": doc_id, "artifacts": paths})
+            for item in items:
+                expected = json.loads(item.get("ground_truth_json") or "{}")
+                fields_gt.append({"document_id": doc_id, "sample_id": item["sample_id"], "fields": expected})
+                classification_gt.append({
+                    "document_id": doc_id, "sample_id": item["sample_id"],
+                    "document_type": item.get("expected_document_type", "unknown"),
+                    "expected_triage": item.get("expected_triage", ""),
+                })
+                index_rows.append({
+                    "document_id": doc_id, "sample_id": item["sample_id"],
+                    "path": artifact_paths[item["file"]], "sha256": hashes[item["file"]],
+                })
+                if item.get("duplicate_of"):
+                    relationships_gt.append({
+                        "type": "duplicate", "document_id": doc_id,
+                        "source_file": item["duplicate_of"],
+                        "source_document_id": document_ids.get(item["duplicate_of"]),
+                    })
+                if item.get("scenario_id") == "PAIR-001":
+                    relationships_gt.append({"type": "related", "scenario_id": "PAIR-001",
+                                             "document_id": doc_id, "path": artifact_paths[item["file"]]})
+                source = out / "files" / item["file"]
+                if source.suffix.lower() == ".pdf":
+                    try:
+                        with pymupdf.open(source) as pdf:
+                            pages_gt.append({"document_id": doc_id, "sample_id": item["sample_id"],
+                                             "page_count": pdf.page_count, "path": artifact_paths[item["file"]]})
+                    except Exception:
+                        pass
+
+        catalogs = {
+            "documents.json": documents_gt,
+            "fields.json": fields_gt,
+            "classification.json": classification_gt,
+            "relationships.json": relationships_gt,
+            "pages.json": pages_gt,
+        }
+        for filename, payload in catalogs.items():
+            (gt_dir / filename).write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+
+        import csv as csv_module
+        with (root / "dataset_index.csv").open("w", newline="", encoding="utf-8-sig") as handle:
+            writer = csv_module.DictWriter(handle, fieldnames=["document_id", "sample_id", "path", "sha256"])
+            writer.writeheader()
+            writer.writerows(index_rows)
+        (root / "manifest.json").write_text(json.dumps({
+            "dataset_id": out.name, "profile": "THTAX_ACCEPTANCE", "synthetic": True,
+            "artifact_count": len(rows), "document_count": len(grouped),
+            "files": artifact_paths,
+        }, ensure_ascii=False, indent=2), encoding="utf-8")
+        (root / "validation_report.json").write_text(
+            json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED) as archive:
+            for path in sorted(root.rglob("*")):
+                if path.is_file():
+                    archive.write(path, path.relative_to(root.parent).as_posix())
+
+
 def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42) -> Path:
     """Sinh bộ kiểm thử cho một pháp nhân. Trả về thư mục; ZIP upload và ZIP đầy đủ nằm cạnh nó."""
     if count < 2:
@@ -276,28 +431,27 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
     with tempfile.TemporaryDirectory() as tmp:
         for direction in ("incoming", "outgoing"):
             for i in range(count):
-                # Mỗi nhóm dùng hóa đơn riêng để không trùng nghiệp vụ ngoài ý muốn
+                # Mọi định dạng trong cùng folder phải biểu diễn cùng một chứng từ.
                 inv = invoice_for(company, direction, next(next_seed))
-                rel = f"xml/{direction}-{i + 1:03d}.xml"
-                path_of(rel).write_bytes(hdon_xml(inv))
-                record(
-                    rel, "xml", "extract", inv, direction, "tct-hdon-v1",
-                    available_fields=XML_EXTRACTABLE_FIELDS,
-                )
+                doc_id = f"vat-{direction}-{i + 1:03d}"
+                xml_rel = f"documents/{doc_id}/{doc_id}.xml"
+                path_of(xml_rel).write_bytes(hdon_xml(inv))
+                record(xml_rel, "xml", "extract", inv, direction, "tct-hdon-v1",
+                       available_fields=XML_EXTRACTABLE_FIELDS)
 
                 for layout in ("A", "B"):
-                    inv = invoice_for(company, direction, next(next_seed))
-                    rel = f"pdf/{layout}-{direction}-{i + 1:03d}.pdf"
+                    rel = f"documents/{doc_id}/{doc_id}_{layout.lower()}.pdf"
                     (export_pdf if layout == "A" else layout_b)(inv, path_of(rel))
                     record(rel, "pdf_digital", "extract", inv, direction, layout)
 
-                inv = invoice_for(company, direction, next(next_seed))
-                bundle = Path(tmp) / f"{direction}-{i}"
+                bundle = Path(tmp) / doc_id
                 write_bundle(inv, bundle)
-                for source, rel, case in (
-                        ("invoice_scan.pdf", f"scan/{direction}-{i + 1:03d}.pdf", "pdf_scan"),
-                        ("images/page-001.png", f"image/{direction}-{i + 1:03d}.png", "image_png"),
-                        ("images/page-001_blur.jpg", f"image/{direction}-{i + 1:03d}.jpg", "image_blur")):
+                for source, suffix, case in (
+                    ("invoice_scan.pdf", "_scan.pdf", "pdf_scan"),
+                    ("images/page-001.png", ".png", "image_png"),
+                    ("images/page-001_blur.jpg", ".jpg", "image_blur"),
+                ):
+                    rel = f"documents/{doc_id}/{doc_id}{suffix}"
                     shutil.copy(bundle / source, path_of(rel))
                     record(rel, case, "extract", inv, direction, "A")
 
@@ -514,8 +668,9 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
 
     upload_archive = out.parent / f"{name}-upload.zip"
     sample_id_by_source = {row["file"]: row["sample_id"] for row in rows}
+    document_id_by_source = {row["file"]: _document_id_for_row(row) for row in rows}
     upload_path_by_source = {
-        row["file"]: f"inputs/{row['sample_id']}{Path(row['file']).suffix.lower()}"
+        row["file"]: f"inputs/{document_id_by_source[row['file']]}/{Path(row['file']).name}"
         for row in rows
     }
     upload_manifest = {
@@ -533,6 +688,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
         "samples": [
             {
                 "sample_id": row["sample_id"],
+                "document_id": document_id_by_source[row["file"]],
                 "input_path": upload_path_by_source[row["file"]],
                 "sha256": hashes[row["file"]],
                 "bytes": (files / row["file"]).stat().st_size,
@@ -572,7 +728,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
     if report["status"] != "passed":
         raise RuntimeError("THTAX acceptance dataset failed integrity validation")
 
-    shutil.make_archive(str(out), "zip", root_dir=out)
+    _write_full_dataset_archive(out, rows, document_id_by_source, hashes, report)
     return out
 
 
@@ -709,7 +865,7 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
         with zipfile.ZipFile(upload_archive) as archive:
             upload_names = archive.namelist()
             expected_upload_paths = {
-                f"inputs/{row['sample_id']}{Path(row['file']).suffix.lower()}": row["file"]
+                f"inputs/{document_ids[row['file']]}/{Path(row['file']).name}": row["file"]
                 for row in rows
             }
             expected_names = set(expected_upload_paths) | {"manifest.json"}
