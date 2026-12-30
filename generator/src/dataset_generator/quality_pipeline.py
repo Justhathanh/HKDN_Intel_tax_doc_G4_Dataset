@@ -1,0 +1,644 @@
+"""Dataset quality, scenario packaging and reproducibility helpers.
+
+The module validates synthetic dataset integrity. It does not certify legal
+validity of unverified document schemas or XML interchange formats.
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+import mimetypes
+import random
+import shutil
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import pymupdf
+from PIL import Image
+
+from .bundle_tools import _refresh_manifest
+from .exporters import write_bundle
+from .extended_docs import create_extended_document, write_extended_bundle
+from .factory import CATALOG, create_sample_invoice
+from .model import InvoiceLine, Party, round_amount
+from .validation import validate_invoice
+from .extended_validation import validate_extended_document
+
+
+INPUT_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png", ".xml"}
+FORBIDDEN_UPLOAD_NAMES = {
+    "canonical.json",
+    "ground_truth.json",
+    "expected.csv",
+    "manifest.json",
+    "batch_manifest.json",
+    "validation_report.json",
+    "dataset_index.json",
+    "dataset_index.csv",
+    "relationship.json",
+    "pages.json",
+    "adjusted_state.json",
+}
+
+
+def _write_json(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def expand_invoice_for_multi_page(invoice: Any, seed: int, target_lines: int = 42) -> None:
+    """Add distinct synthetic line items so the rendered invoice spans pages."""
+    rng = random.Random(seed ^ 0x5A17C3)
+    vat_rate = invoice.lines[0].vat_rate if invoice.lines else 0
+    while len(invoice.lines) < target_lines:
+        index = len(invoice.lines) + 1
+        name, unit, min_price, max_price = rng.choice(CATALOG)
+        quantity = invoice.lines[0].quantity if invoice.lines else 1
+        quantity = quantity.__class__(str(rng.randint(1, 5)))
+        price = quantity.__class__(str(rng.randrange(min_price, max_price, 100_000)))
+        invoice.lines.append(
+            InvoiceLine(
+                name=f"{name} - Hạng mục {index:02d}",
+                unit=unit,
+                quantity=quantity,
+                unit_price=price,
+                vat_rate=vat_rate,
+            )
+        )
+    invoice.extra["scenario"] = "multi_page"
+    invoice.extra["expected_page_content"] = "distinct_sequential_line_items"
+
+
+def add_page_assets(document_dir: Path, base_name: str, canonical: dict[str, Any]) -> dict[str, Any]:
+    """Render every PDF page to its own PNG/JPG and record page-to-content mapping."""
+    pdf_candidates = [
+        path for path in document_dir.glob("*.pdf")
+        if not path.name.endswith("_scan.pdf")
+    ]
+    if not pdf_candidates:
+        return {"page_count": 0, "pages": []}
+    primary_pdf = next(
+        (p for p in pdf_candidates if p.name == f"{base_name}.pdf"),
+        sorted(pdf_candidates)[0],
+    )
+    image_dir = document_dir / "images"
+    image_dir.mkdir(parents=True, exist_ok=True)
+    line_items = canonical.get("lines", canonical.get("items", [])) or []
+    line_names = [
+        str(item.get("name", ""))
+        for item in line_items
+        if isinstance(item, dict) and item.get("name")
+    ]
+    pages: list[dict[str, Any]] = []
+    raster_pages: list[Image.Image] = []
+
+    with pymupdf.open(primary_pdf) as pdf:
+        for page_index, page in enumerate(pdf, start=1):
+            pixmap = page.get_pixmap(dpi=160, alpha=False)
+            png_path = image_dir / f"{base_name}_page_{page_index:02d}.png"
+            jpg_path = image_dir / f"{base_name}_page_{page_index:02d}.jpg"
+            pixmap.save(png_path)
+            image = Image.open(png_path).convert("RGB")
+            image.save(jpg_path, format="JPEG", quality=92)
+            raster_pages.append(image)
+            page_text = page.get_text("text")
+            page_items = [
+                {"line_index": idx, "description": name}
+                for idx, name in enumerate(line_names, start=1)
+                if name in page_text
+            ]
+            pages.append({
+                "page_number": page_index,
+                "artifacts": [
+                    png_path.relative_to(document_dir).as_posix(),
+                    jpg_path.relative_to(document_dir).as_posix(),
+                ],
+                "line_items": page_items,
+            })
+
+    scan_path = document_dir / f"{base_name}_scan.pdf"
+    if raster_pages:
+        first, *rest = raster_pages
+        first.save(
+            scan_path,
+            format="PDF",
+            resolution=150.0,
+            save_all=True,
+            append_images=rest,
+        )
+
+    page_data = {
+        "document_id": canonical.get("document_id"),
+        "page_count": len(pages),
+        "is_multi_page": len(pages) > 1,
+        "pages": pages,
+    }
+    _write_json(document_dir / "pages.json", page_data)
+
+    gt_path = document_dir / "ground_truth.json"
+    if gt_path.is_file():
+        gt = json.loads(gt_path.read_text(encoding="utf-8"))
+        gt["pages"] = page_data
+        _write_json(gt_path, gt)
+
+    _refresh_manifest(document_dir)
+    manifest_path = document_dir / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["page_count"] = len(pages)
+    manifest["is_multi_page"] = len(pages) > 1
+    manifest["primary_input_artifact"] = primary_pdf.name
+    manifest["page_mapping_artifact"] = "pages.json"
+    _write_json(manifest_path, manifest)
+    return page_data
+
+
+def _apply_company_to_mixed(doc: Any, company: dict[str, Any], direction: str) -> None:
+    party = Party(
+        name=company["legal_name"],
+        address=company.get("address", ""),
+        tax_code=company["tax_code"],
+    )
+    if hasattr(doc, "seller") and hasattr(doc, "buyer"):
+        if direction == "incoming":
+            doc.buyer = party
+        else:
+            doc.seller = party
+        return
+
+    # The test company is the recipient for sales and fee-receipt samples.
+    if doc.document_type == "sales_invoice":
+        role = "recipient" if direction == "incoming" else "issuer"
+    elif doc.document_type in {"fee_receipt", "state_budget_payment", "tax_notice"}:
+        role = "recipient"
+    elif doc.document_type == "pit_withholding":
+        role = "issuer"
+    else:
+        role = "recipient"
+    setattr(doc, f"{role}_name", company["legal_name"])
+    setattr(doc, f"{role}_tax_code", company["tax_code"])
+    setattr(doc, f"{role}_address", company.get("address", ""))
+
+
+def build_mixed_sample(
+    batch_dir: Path,
+    company: dict[str, Any],
+    seed: int,
+    direction: str,
+    code: int,
+) -> dict[str, Any]:
+    """Create a new mixed PDF whose embedded logical documents are unique to it."""
+    mixed_root = batch_dir / "mixed"
+    sample_dir = mixed_root / f"mixed{code:03d}"
+    staging = sample_dir / ".staging"
+    staging.mkdir(parents=True, exist_ok=False)
+    components: list[dict[str, Any]] = []
+    merged = pymupdf.open()
+    component_types = ("vat_invoice", "sales_invoice", "fee_receipt")
+
+    try:
+        for index, type_key in enumerate(component_types):
+            component_seed = seed + 700_000_000 + index * 10_007
+            if type_key == "vat_invoice":
+                doc = create_sample_invoice(component_seed, scenario="valid")
+                _apply_company_to_mixed(doc, company, direction)
+                errors = validate_invoice(doc)
+                if errors:
+                    raise ValueError("Mixed VAT component failed validation: " + "; ".join(errors))
+                component_dir = staging / f"component-{index + 1:02d}"
+                write_bundle(doc, component_dir)
+                source_pdf = component_dir / "invoice.pdf"
+                canonical = doc.to_dict()
+                gt = json.loads((component_dir / "ground_truth.json").read_text(encoding="utf-8"))
+            else:
+                doc = create_extended_document(type_key, seed=component_seed)
+                _apply_company_to_mixed(doc, company, direction)
+                errors = validate_extended_document(doc)
+                if errors:
+                    raise ValueError(
+                        f"Mixed {type_key} component failed validation: " + "; ".join(errors)
+                    )
+                component_dir = staging / f"component-{index + 1:02d}"
+                write_extended_bundle(doc, component_dir, seed=component_seed)
+                source_pdf = component_dir / "document.pdf"
+                canonical = doc.to_dict()
+                gt = json.loads((component_dir / "ground_truth.json").read_text(encoding="utf-8"))
+
+            start_page = len(merged) + 1
+            with pymupdf.open(source_pdf) as source:
+                merged.insert_pdf(source)
+            end_page = len(merged)
+            components.append({
+                "document_id": canonical["document_id"],
+                "document_type": type_key,
+                "page_start": start_page,
+                "page_end": end_page,
+                "canonical": canonical,
+                "ground_truth": gt,
+            })
+
+        sample_dir.mkdir(parents=True, exist_ok=True)
+        output_pdf = sample_dir / f"mixed{code:03d}.pdf"
+        merged.save(output_pdf, garbage=4, deflate=True)
+    finally:
+        merged.close()
+        shutil.rmtree(staging, ignore_errors=True)
+
+    public_components = []
+    for component in components:
+        doc_id = component["document_id"]
+        gt = component.pop("ground_truth")
+        canonical = component.pop("canonical")
+        public_components.append(component)
+        _write_json(batch_dir / "ground_truth" / "mixed_documents" / f"{doc_id}.json", {
+            "document_id": doc_id,
+            "document_type": component["document_type"],
+            "canonical": canonical,
+            "ground_truth": gt,
+        })
+
+    manifest = {
+        "sample_id": f"MIXED-{code:03d}",
+        "file": output_pdf.name,
+        "sha256": sha256_file(output_pdf),
+        "bytes": output_pdf.stat().st_size,
+        "page_count": len(pymupdf.open(output_pdf)),
+        "components": public_components,
+        "expected_outcome": "multiple_logical_documents_in_one_input",
+        "synthetic": True,
+    }
+    _write_json(sample_dir / "manifest.json", manifest)
+    return manifest
+
+
+def build_duplicate_sample(batch_dir: Path, code: int = 1) -> dict[str, Any] | None:
+    """Create an explicit duplicate artifact linked to an existing logical document."""
+    documents_root = batch_dir / "documents"
+    candidates = []
+    for canonical_path in documents_root.rglob("canonical.json"):
+        document_dir = canonical_path.parent
+        if "negative" in document_dir.parts:
+            continue
+        try:
+            canonical = json.loads(canonical_path.read_text(encoding="utf-8"))
+            manifest = json.loads((document_dir / "manifest.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if manifest.get("validation_status") not in {"valid_synthetic", "reference_unverified_synthetic"}:
+            continue
+        pdfs = [
+            path for path in document_dir.glob("*.pdf")
+            if not path.name.endswith("_scan.pdf")
+        ]
+        if pdfs:
+            candidates.append((canonical, document_dir, sorted(pdfs)[0]))
+
+    if not candidates:
+        return None
+
+    canonical, source_dir, source_file = sorted(candidates, key=lambda item: item[0]["document_id"])[0]
+    sample_dir = batch_dir / "duplicate" / f"duplicate{code:03d}"
+    sample_dir.mkdir(parents=True, exist_ok=False)
+    duplicate_path = sample_dir / f"duplicate{code:03d}{source_file.suffix.lower()}"
+    shutil.copy2(source_file, duplicate_path)
+    digest = sha256_file(duplicate_path)
+    source_relative = source_file.relative_to(batch_dir).as_posix()
+    relationship = {
+        "sample_id": f"DUPLICATE-{code:03d}",
+        "duplicate_of_document_id": canonical["document_id"],
+        "source_artifact": source_relative,
+        "duplicate_artifact": duplicate_path.relative_to(batch_dir).as_posix(),
+        "duplicate_mode": "byte_identical",
+        "sha256": digest,
+        "expected_outcome": "duplicate",
+        "expected_triage": "DUPLICATE",
+    }
+    _write_json(sample_dir / "relationship.json", relationship)
+    _write_json(sample_dir / "manifest.json", {
+        "sample_id": relationship["sample_id"],
+        "document_id": canonical["document_id"],
+        "document_type": canonical.get("document_type"),
+        "file": duplicate_path.name,
+        "sha256": digest,
+        "bytes": duplicate_path.stat().st_size,
+        "duplicate_of_document_id": canonical["document_id"],
+        "expected_outcome": "duplicate",
+    })
+    return relationship
+
+
+def write_ground_truth_catalogs(batch_dir: Path, mixed_manifest: dict[str, Any] | None = None) -> dict[str, int]:
+    """Create searchable, normalized Ground Truth catalogs at dataset root."""
+    root = batch_dir / "ground_truth"
+    root.mkdir(parents=True, exist_ok=True)
+    documents, fields, classifications, validations, relationships, pages = [], [], [], [], [], []
+
+    for gt_path in sorted((batch_dir / "documents").rglob("ground_truth.json")):
+        try:
+            gt = json.loads(gt_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        manifest_path = gt_path.parent / "manifest.json"
+        manifest = {}
+        if manifest_path.is_file():
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                pass
+        doc_id = gt.get("document_id") or manifest.get("document_id")
+        doc_type = gt.get("document_type") or manifest.get("document_type")
+        documents.append({
+            "document_id": doc_id,
+            "document_type": doc_type,
+            "document_label": gt.get("document_label") or manifest.get("validation_status"),
+            "source_path": gt_path.parent.relative_to(batch_dir).as_posix(),
+        })
+        classifications.append({
+            "document_id": doc_id,
+            "expected_document_type": doc_type,
+            "document_label": gt.get("document_label"),
+        })
+        for field_name, expected in (gt.get("fields") or {}).items():
+            fields.append({
+                "document_id": doc_id,
+                "field": field_name,
+                "expected": expected,
+            })
+        validations.append({
+            "document_id": doc_id,
+            "expected_errors": gt.get("expected_validation_errors", []),
+            "expected_error_code": gt.get("expected_error_code"),
+            "document_label": gt.get("document_label"),
+        })
+        relation = gt.get("relationships") or {}
+        if relation:
+            relationships.append({"document_id": doc_id, **relation})
+        page_data = gt.get("pages")
+        if page_data:
+            pages.append(page_data)
+
+    mixed_documents = []
+    if mixed_manifest:
+        mixed_documents = [
+            {
+                "document_id": item["document_id"],
+                "document_type": item["document_type"],
+                "sample_id": mixed_manifest["sample_id"],
+                "page_start": item["page_start"],
+                "page_end": item["page_end"],
+            }
+            for item in mixed_manifest.get("components", [])
+        ]
+    _write_json(root / "documents.json", documents + mixed_documents)
+    _write_json(root / "fields.json", fields)
+    _write_json(root / "classification.json", classifications)
+    _write_json(root / "validation.json", validations)
+    _write_json(root / "relationships.json", relationships)
+    _write_json(root / "pages.json", pages)
+    _write_json(root / "mixed_documents.json", mixed_documents)
+
+    index_rows = []
+    for document in documents:
+        index_rows.append({
+            "sample_kind": "document",
+            "sample_id": document["document_id"],
+            "document_id": document["document_id"],
+            "document_type": document["document_type"],
+            "relative_path": document["source_path"],
+            "expected_outcome": document["document_label"],
+        })
+    if mixed_manifest:
+        index_rows.append({
+            "sample_kind": "mixed",
+            "sample_id": mixed_manifest["sample_id"],
+            "document_id": "",
+            "document_type": "mixed",
+            "relative_path": f'mixed/{mixed_manifest["sample_id"].lower().replace("-", "")}',
+            "expected_outcome": mixed_manifest["expected_outcome"],
+        })
+    for rel_path in sorted((batch_dir / "duplicate").glob("duplicate*/relationship.json")) if (batch_dir / "duplicate").exists() else []:
+        relation = json.loads(rel_path.read_text(encoding="utf-8"))
+        index_rows.append({
+            "sample_kind": "duplicate",
+            "sample_id": relation["sample_id"],
+            "document_id": relation["duplicate_of_document_id"],
+            "document_type": "duplicate",
+            "relative_path": rel_path.parent.relative_to(batch_dir).as_posix(),
+            "expected_outcome": relation["expected_outcome"],
+        })
+    with (batch_dir / "dataset_index.csv").open("w", newline="", encoding="utf-8-sig") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=["sample_kind", "sample_id", "document_id", "document_type", "relative_path", "expected_outcome"],
+        )
+        writer.writeheader()
+        writer.writerows(index_rows)
+
+    return {
+        "documents": len(documents),
+        "fields": len(fields),
+        "classifications": len(classifications),
+        "validations": len(validations),
+        "relationships": len(relationships),
+        "pages": len(pages),
+        "mixed_documents": len(mixed_documents),
+        "index_rows": len(index_rows),
+    }
+
+
+def _upload_sources(batch_dir: Path) -> list[Path]:
+    sources: list[Path] = []
+    for root_name in ("documents", "mixed", "duplicate"):
+        root = batch_dir / root_name
+        if not root.is_dir():
+            continue
+        for path in sorted(root.rglob("*")):
+            if not path.is_file() or path.suffix.lower() not in INPUT_EXTENSIONS:
+                continue
+            if path.name in FORBIDDEN_UPLOAD_NAMES:
+                continue
+            sources.append(path)
+    return sources
+
+
+def create_clean_upload_archive(batch_dir: Path) -> Path:
+    """Create a clean archive containing only accepted input artifact files."""
+    archive_path = batch_dir.with_name(batch_dir.name + "-upload.zip")
+    sources = _upload_sources(batch_dir)
+    with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+        for source in sources:
+            relative = source.relative_to(batch_dir).as_posix()
+            info = zipfile.ZipInfo(relative, date_time=(2020, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o100644 << 16
+            archive.writestr(info, source.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+    return archive_path
+
+
+def create_deterministic_full_archive(batch_dir: Path) -> Path:
+    """Create a byte-reproducible Full Dataset ZIP (fixed timestamps and ordering)."""
+    archive_path = batch_dir.with_suffix(".zip")
+    with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+        for source in sorted(path for path in batch_dir.rglob("*") if path.is_file()):
+            if source == archive_path:
+                continue
+            relative = source.relative_to(batch_dir).as_posix()
+            info = zipfile.ZipInfo(relative, date_time=(2020, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o100644 << 16
+            archive.writestr(info, source.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+    return archive_path
+
+
+def validate_dataset_quality(
+    batch_dir: Path,
+    upload_archive: Path,
+    mixed_manifest: dict[str, Any] | None = None,
+    duplicate_relation: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    checks: list[dict[str, Any]] = []
+
+    def add(name: str, passed: bool, detail: str) -> None:
+        checks.append({"check": name, "status": "passed" if passed else "failed", "detail": detail})
+
+    docs_root = batch_dir / "documents"
+    canonical_paths = sorted(docs_root.rglob("canonical.json")) if docs_root.exists() else []
+    document_ids = []
+    for path in canonical_paths:
+        try:
+            canonical = json.loads(path.read_text(encoding="utf-8"))
+            document_ids.append(canonical.get("document_id"))
+        except (OSError, json.JSONDecodeError):
+            document_ids.append(None)
+    add("unique_document_ids", all(document_ids) and len(document_ids) == len(set(document_ids)),
+        f"{len(document_ids)} canonical documents; {len(set(document_ids))} unique IDs.")
+
+    missing_or_corrupt = []
+    hash_mismatches = []
+    for manifest_path in sorted(docs_root.rglob("manifest.json")) if docs_root.exists() else []:
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            missing_or_corrupt.append(str(manifest_path))
+            continue
+        document_dir = manifest_path.parent
+        for relative, expected in (manifest.get("artifacts") or {}).items():
+            candidate = (document_dir / relative).resolve()
+            if not candidate.is_relative_to(document_dir.resolve()) or not candidate.is_file():
+                missing_or_corrupt.append(f"{document_dir.name}/{relative}")
+                continue
+            if sha256_file(candidate) != expected.get("sha256"):
+                hash_mismatches.append(f"{document_dir.name}/{relative}")
+    add("document_artifacts_exist", not missing_or_corrupt, f"Missing/unsafe: {missing_or_corrupt[:10]}")
+    add("document_artifact_hashes", not hash_mismatches, f"Hash mismatches: {hash_mismatches[:10]}")
+
+    mixed_ok = True
+    if mixed_manifest:
+        embedded_ids = [item["document_id"] for item in mixed_manifest.get("components", [])]
+        mixed_ok = (
+            len(embedded_ids) == len(set(embedded_ids))
+            and not (set(embedded_ids) & set(document_ids))
+            and all(item["page_start"] <= item["page_end"] for item in mixed_manifest.get("components", []))
+        )
+    add("mixed_component_identity_and_pages", mixed_ok,
+        "Mixed components have unique IDs and explicit, ordered page ranges." if mixed_ok else "Mixed IDs collide or page ranges are invalid.")
+
+    duplicate_ok = True
+    if duplicate_relation:
+        source = batch_dir / duplicate_relation["source_artifact"]
+        duplicate = batch_dir / duplicate_relation["duplicate_artifact"]
+        duplicate_ok = (
+            source.is_file()
+            and duplicate.is_file()
+            and duplicate_relation["duplicate_of_document_id"] in set(document_ids)
+            and sha256_file(source) == sha256_file(duplicate)
+        )
+    add("duplicate_reference_integrity", duplicate_ok,
+        "Intentional duplicate resolves to an existing source and bytes match." if duplicate_ok else "Duplicate relationship or bytes do not match.")
+
+    expected_uploads = {
+        path.relative_to(batch_dir).as_posix(): sha256_file(path)
+        for path in _upload_sources(batch_dir)
+    }
+    upload_ok = True
+    upload_errors = []
+    try:
+        with zipfile.ZipFile(upload_archive) as archive:
+            names = archive.namelist()
+            if len(names) != len(set(names)):
+                upload_errors.append("duplicate archive paths")
+            if set(names) != set(expected_uploads):
+                upload_errors.append("archive membership differs from input artifact set")
+            forbidden = [
+                name for name in names
+                if Path(name).name in FORBIDDEN_UPLOAD_NAMES
+                or "ground_truth" in Path(name).parts
+                or "canonical" in Path(name).name
+            ]
+            if forbidden:
+                upload_errors.append(f"label leakage: {forbidden[:10]}")
+            for name, expected_hash in expected_uploads.items():
+                if name in names and hashlib.sha256(archive.read(name)).hexdigest() != expected_hash:
+                    upload_errors.append(f"upload bytes differ: {name}")
+    except (OSError, zipfile.BadZipFile) as exc:
+        upload_errors.append(str(exc))
+    upload_ok = not upload_errors
+    add("clean_upload_archive", upload_ok, "; ".join(upload_errors) or "Only declared input files; bytes match Full Dataset.")
+
+    gt_docs_path = batch_dir / "ground_truth" / "documents.json"
+    gt_fields_path = batch_dir / "ground_truth" / "fields.json"
+    try:
+        gt_docs = json.loads(gt_docs_path.read_text(encoding="utf-8"))
+        gt_fields = json.loads(gt_fields_path.read_text(encoding="utf-8"))
+        gt_ok = isinstance(gt_docs, list) and isinstance(gt_fields, list) and len(gt_docs) >= len(canonical_paths)
+    except (OSError, json.JSONDecodeError):
+        gt_ok = False
+    add("ground_truth_catalogs", gt_ok, f"Document records and field-level labels: {len(gt_docs) if gt_ok else 0}.")
+
+    return {
+        "status": "passed" if all(item["status"] == "passed" for item in checks) else "failed",
+        "sample_count": len(canonical_paths),
+        "checks_passed": sum(item["status"] == "passed" for item in checks),
+        "checks_failed": sum(item["status"] == "failed" for item in checks),
+        "checks": checks,
+    }
+
+
+def finalize_dataset_quality(
+    batch_dir: Path,
+    mixed_manifest: dict[str, Any] | None = None,
+    duplicate_relation: dict[str, Any] | None = None,
+) -> tuple[Path, Path, dict[str, Any]]:
+    catalogs = write_ground_truth_catalogs(batch_dir, mixed_manifest=mixed_manifest)
+    upload = create_clean_upload_archive(batch_dir)
+    report = validate_dataset_quality(
+        batch_dir,
+        upload,
+        mixed_manifest=mixed_manifest,
+        duplicate_relation=duplicate_relation,
+    )
+    report["ground_truth_catalogs"] = catalogs
+    _write_json(batch_dir / "quality_report.json", report)
+    if report["status"] != "passed":
+        raise ValueError(
+            "Dataset quality validation failed: "
+            + "; ".join(
+                item["check"] + ": " + item["detail"]
+                for item in report["checks"]
+                if item["status"] != "passed"
+            )
+        )
+    full = create_deterministic_full_archive(batch_dir)
+    return full, upload, report
