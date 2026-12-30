@@ -354,16 +354,6 @@ def build_duplicate_sample(batch_dir: Path, code: int = 1) -> dict[str, Any] | N
         "expected_triage": "DUPLICATE",
     }
     _write_json(sample_dir / "relationship.json", relationship)
-    _write_json(sample_dir / "manifest.json", {
-        "sample_id": relationship["sample_id"],
-        "document_id": canonical["document_id"],
-        "document_type": canonical.get("document_type"),
-        "file": duplicate_path.name,
-        "sha256": digest,
-        "bytes": duplicate_path.stat().st_size,
-        "duplicate_of_document_id": canonical["document_id"],
-        "expected_outcome": "duplicate",
-    })
     return relationship
 
 
@@ -707,6 +697,36 @@ def create_deterministic_full_archive(batch_dir: Path) -> Path:
         if document_type in {"adjustment_invoice", "replacement_invoice"}:
             add_json(f"{public_root}/relationship.json", relationship)
 
+        public_artifacts = [
+            f"{public_root}/{folder_name}.pdf",
+            f"{public_root}/{folder_name}.xml",
+        ]
+        public_artifacts.extend(
+            f"{public_root}/{folder_name}_scan.pdf"
+            for _ in sorted(document_dir.glob("*_scan.pdf"))
+        )
+        for image_path in image_files:
+            if not image_path.is_file() or image_path.suffix.lower() not in {".jpg", ".jpeg", ".png"}:
+                continue
+            match = re.search(r"page[_-]?(\d+)", image_path.stem, flags=re.IGNORECASE)
+            page_no = int(match.group(1)) if match else 1
+            image_name = (
+                f"{folder_name}{image_path.suffix.lower()}" if page_no == 1
+                else f"{folder_name}_page_{page_no:02d}{image_path.suffix.lower()}"
+            )
+            public_artifacts.append(f"{public_root}/{image_name}")
+
+        if document_type in {"adjustment_invoice", "replacement_invoice"}:
+            public_artifacts.append(f"{public_root}/relationship.json")
+
+        add_json(f"{public_root}/manifest.json", {
+            "document_id": document_id,
+            "document_type": document_type,
+            "folder": f"{public_root}/",
+            "artifacts": sorted(set(public_artifacts)),
+            "relationship": relationship or None,
+        })
+
         document_records.append({
             "document_id": document_id,
             "document_type": document_type,
@@ -822,7 +842,7 @@ def create_deterministic_full_archive(batch_dir: Path) -> Path:
         ):
             raise ValueError(f"Document folder must use a semantic type and three digits: {folder_name}")
         for filename in filenames:
-            if filename == "relationship.json":
+            if filename in {"relationship.json", "manifest.json"}:
                 continue
             stem = Path(filename).stem
             allowed_stems = {
@@ -1230,6 +1250,7 @@ def write_package_manifest(
             "document_id": document_id,
             "document_type": canonical.get("document_type"),
             "folder": canonical_path.parent.relative_to(batch_dir).as_posix(),
+            "folder_name": canonical_path.parent.name,
             "artifacts": artifact_paths,
             "relationship": {
                 key: value

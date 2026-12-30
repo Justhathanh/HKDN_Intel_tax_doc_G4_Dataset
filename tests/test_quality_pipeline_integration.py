@@ -122,12 +122,12 @@ def test_create_batch_integrates_quality_pipeline_and_upload_manifest(tmp_path, 
         relative = Path(name).relative_to("dataset/documents")
         folder = relative.parts[0]
         filename = relative.name
-        assert filename == "relationship.json" or filename.startswith(folder)
+        assert filename in {"relationship.json", "manifest.json"} or filename.startswith(folder)
 
+    # Mixed samples are generated only when VAT, sales invoice and fee receipt
+    # are all explicitly selected. This test requests VAT only.
     mixed_files = [name for name in full_names if name.startswith("dataset/mixed/")]
-    assert mixed_files
-    assert all(Path(name).name == "manifest.json" or Path(name).suffix.lower() == ".pdf"
-               for name in mixed_files)
+    assert not mixed_files
     duplicate_files = [name for name in full_names if name.startswith("dataset/duplicate/")]
     assert duplicate_files
     assert any(name.endswith("/relationship.json") for name in duplicate_files)

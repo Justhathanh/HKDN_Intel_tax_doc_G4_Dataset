@@ -167,8 +167,8 @@ def test_adjustment_scenario_links_original_and_signed_delta(tmp_path, monkeypat
     assert archive.with_name(archive.stem + "-upload.zip").is_file()
     with zipfile.ZipFile(archive) as full_zip:
         full_names = set(full_zip.namelist())
-    original_manifest_path = "documents/" + original["folder_name"] + "/manifest.json"
-    adjustment_manifest_path = "documents/" + adjustment["folder_name"] + "/manifest.json"
+    original_manifest_path = "dataset/documents/" + original["folder_name"] + "/manifest.json"
+    adjustment_manifest_path = "dataset/documents/" + adjustment["folder_name"] + "/manifest.json"
     assert original_manifest_path in full_names
     assert adjustment_manifest_path in full_names
     with zipfile.ZipFile(archive.with_name(archive.stem + "-upload.zip")) as upload_zip:

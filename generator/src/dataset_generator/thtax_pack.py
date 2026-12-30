@@ -341,6 +341,28 @@ def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[
                     encoding="utf-8",
                 )
 
+        # Every ordinary logical document gets its own manifest.
+        # Mixed and duplicate samples already have their specialized manifests.
+        for doc_id, items in sorted(grouped.items()):
+            case = items[0].get("case")
+            if case in {"mixed_pack", "duplicate"}:
+                continue
+
+            document_root = root / "documents" / doc_id
+            document_root.mkdir(parents=True, exist_ok=True)
+            document_manifest = {
+                "document_id": doc_id,
+                "document_type": items[0].get("expected_document_type", "unknown"),
+                "sample_ids": [item["sample_id"] for item in items],
+                "artifacts": sorted(
+                    artifact_paths[item["file"]] for item in items
+                ),
+            }
+            (document_root / "manifest.json").write_text(
+                json.dumps(document_manifest, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+
         documents_gt = []
         fields_gt = []
         classification_gt = []
@@ -349,7 +371,11 @@ def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[
         index_rows = []
         for doc_id, items in sorted(grouped.items()):
             paths = [artifact_paths[item["file"]] for item in items]
-            documents_gt.append({"document_id": doc_id, "artifacts": paths})
+            documents_gt.append({
+                "document_id": doc_id,
+                "document_type": items[0].get("expected_document_type", "unknown"),
+                "artifacts": paths,
+            })
             for item in items:
                 expected = json.loads(item.get("ground_truth_json") or "{}")
                 fields_gt.append({"document_id": doc_id, "sample_id": item["sample_id"], "fields": expected})
@@ -439,7 +465,7 @@ def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[
                 naming_errors.append(name)
                 continue
             folder, filename = parts[2], parts[3]
-            if filename == "relationship.json":
+            if filename in {"relationship.json", "manifest.json"}:
                 continue
             stem = PurePosixPath(filename).stem
             if stem not in {folder, f"{folder}_scan", f"{folder}-layout-b"} and not (

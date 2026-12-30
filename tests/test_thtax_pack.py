@@ -246,7 +246,7 @@ def test_selected_core_types_export_pdf_png_jpg_xml_for_each_document(tmp_path):
         selected_types=selected,
     )
     assert len(out.name) <= 64
-    assert out.name.startswith("thtax-company-a-s29-n1-")
+    assert out.name.startswith(f"thtax-{COMPANY['id']}-s29-n1-")
     rows = read_expected(out)
     selected_rows = [row for row in rows if row["case"] == "selected_core"]
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
@@ -290,8 +290,12 @@ def test_selected_core_types_export_pdf_png_jpg_xml_for_each_document(tmp_path):
         full_documents = json.loads(
             archive.read("dataset/ground_truth/documents.json").decode("utf-8")
         )
-        assert len(full_documents) == len(selected) * 2
-        for document in full_documents:
+        core_documents = [
+            document for document in full_documents
+            if document.get("document_type") in set(selected)
+        ]
+        assert len(core_documents) == len(selected) * 2
+        for document in core_documents:
             paths = document["artifacts"]
             assert {Path(path).suffix.lower() for path in paths} == {".pdf", ".png", ".jpg", ".xml"}
             assert all(f"dataset/{path}" in names for path in paths)

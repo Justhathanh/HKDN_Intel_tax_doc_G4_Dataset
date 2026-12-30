@@ -628,6 +628,17 @@ def create_batch(
                             json.dumps(adjusted_snapshot_dict, ensure_ascii=False, indent=2),
                             encoding="utf-8",
                         )
+                        adjusted_pdf_path = output_dir / "adjusted_state.pdf"
+                        if isinstance(adjusted_invoice_snapshot, ExtendedDocument):
+                            render_extended_pdf(
+                                adjusted_invoice_snapshot,
+                                adjusted_pdf_path,
+                            )
+                        else:
+                            export_pdf(
+                                adjusted_invoice_snapshot,
+                                adjusted_pdf_path,
+                            )
                     add_adjustment_scenario_xml(
                         batch_dir,
                         original.document_id,
