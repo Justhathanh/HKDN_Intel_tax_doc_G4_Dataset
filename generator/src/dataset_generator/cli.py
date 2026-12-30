@@ -3,6 +3,7 @@ import json
 import shutil
 import sys
 import uuid
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from .exporters import export_pdf, write_bundle, write_corrupted_bundle
@@ -48,6 +49,12 @@ def _write_extended_cli_sample(
         "related_document_type": document_type,
         "related_document_id": document.document_id,
     }
+
+    # A dependent invoice cannot predate the invoice it references.
+    source_issue_date = date.fromisoformat(source_invoice.issue_date)
+    dependent_issue_date = date.fromisoformat(document.issue_date)
+    if dependent_issue_date <= source_issue_date:
+        document.issue_date = (source_issue_date + timedelta(days=1)).isoformat()
 
     # Keep both documents' parties and all source references identical.
     document.issuer_name = source_invoice.seller.name
