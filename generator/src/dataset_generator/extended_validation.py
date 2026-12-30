@@ -7,6 +7,7 @@ legal or tax-schema compliance.
 from __future__ import annotations
 
 from datetime import date
+import re
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -69,6 +70,13 @@ def validate_extended_document(doc: Any) -> list[str]:
                 if value is None or value == "":
                     errors.append(f"required schema field '{schema_field}' is missing ({path})")
 
+    metadata = getattr(doc, "metadata", None)
+    if metadata is None:
+        metadata = {}
+    elif not isinstance(metadata, dict):
+        errors.append("metadata must be an object")
+        metadata = {}
+
     issue_date = getattr(doc, "issue_date", None)
     try:
         if not isinstance(issue_date, str):
@@ -82,16 +90,73 @@ def validate_extended_document(doc: Any) -> list[str]:
     total_amount = _decimal(getattr(doc, "total_amount", None))
     if total_amount is None:
         errors.append("total_amount must be a finite valid number")
-        return errors
+        if document_type == "sales_invoice":
+        if metadata.get("form_number") != "02/BH":
+            errors.append("sales_invoice template_code must be 02/BH")
+
+    if document_type in {"adjustment_invoice", "replacement_invoice"}:
+        if not _required_text(metadata.get("reference_series")):
+            errors.append("reference_series is required")
+        if not _required_text(metadata.get("reference_invoice_number")):
+            errors.append("reference_invoice_number is required")
+
+    if document_type == "fee_receipt":
+        if metadata.get("template_code") not in {"EBL01", "EBL02"}:
+            errors.append("fee_receipt template_code must be EBL01 or EBL02")
+        serial = metadata.get("serial", "")
+        if not isinstance(serial, str) or not re.fullmatch(r"\\d{2}T[A-Z]{2}", serial):
+            errors.append("fee_receipt serial must use YYTAA format")
+        elif isinstance(issue_date, str) and serial[:2] != issue_date[2:4]:
+            errors.append("fee_receipt serial year must match issue_date")
+        receipt_number = metadata.get("receipt_number", "")
+        if not isinstance(receipt_number, str) or not receipt_number.isdigit() or not 1 <= len(receipt_number) <= 8:
+            errors.append("receipt_number must contain 1 to 8 digits")
+
+    if document_type == "pit_withholding":
+        if metadata.get("template_code") != "03/TNCN":
+            errors.append("pit_withholding template_code must be 03/TNCN")
+        serial = metadata.get("serial", "")
+        if not isinstance(serial, str) or not re.fullmatch(r"CT\\d{2}[A-Z]{2}", serial):
+            errors.append("PIT withholding serial must use CTYYAA format")
+        elif isinstance(issue_date, str) and serial[2:4] != issue_date[2:4]:
+            errors.append("PIT withholding serial year must match issue_date")
+        certificate_number = metadata.get("certificate_number", "")
+        if (
+            not isinstance(certificate_number, str)
+            or not certificate_number.isdigit()
+            or not 1 <= len(certificate_number) <= 8
+        ):
+            errors.append("certificate_number must contain 1 to 8 digits")
+        monetary_fields = (
+            "taxable_income",
+            "compulsory_insurance",
+            "charitable_contributions",
+            "withheld_tax",
+        )
+        amounts = {name: _decimal(metadata.get(name)) for name in monetary_fields}
+        for name, amount in amounts.items():
+            if amount is None:
+                errors.append(f"{name} must be a finite valid number")
+            elif amount < 0:
+                errors.append(f"{name} cannot be negative")
+        if all(amount is not None for amount in amounts.values()):
+            if amounts["compulsory_insurance"] + amounts["charitable_contributions"] > amounts["taxable_income"]:
+                errors.append("deductions cannot exceed taxable_income")
+            if amounts["withheld_tax"] > amounts["taxable_income"]:
+                errors.append("withheld_tax cannot exceed taxable_income")
+
+    if document_type == "state_budget_payment":
+        payment_date = metadata.get("payment_date")
+        try:
+            if not isinstance(payment_date, str):
+                raise ValueError
+            date.fromisoformat(payment_date)
+        except (TypeError, ValueError):
+            errors.append("payment_date must use YYYY-MM-DD")
+
+    return errors
     if total_amount < 0:
         errors.append("total_amount cannot be negative")
-
-    metadata = getattr(doc, "metadata", None)
-    if metadata is None:
-        metadata = {}
-    elif not isinstance(metadata, dict):
-        errors.append("metadata must be an object")
-        metadata = {}
 
     items = getattr(doc, "items", None)
     if not isinstance(items, list) or not items:
