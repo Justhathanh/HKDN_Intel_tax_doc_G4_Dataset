@@ -11,7 +11,7 @@ Each valid document bundle contains:
 - PDF source representation (`invoice.pdf` for Core VAT; `document.pdf` for Extended).
 - `document.xml`, serialized from canonical data.
 - `canonical.json`, `ground_truth.json`, `manifest.json`.
-- OCR derivatives such as `invoice_scan.pdf` and `images/`.
+- Optional raster/scan representations such as `invoice_scan.pdf` and per-page `images/`, when generated for the selected scenario.
 
 The manifest records artifact path, MIME type, byte size and SHA-256. It also records the XML format, well-formedness, schema-verification state and canonical-source relationship.
 
@@ -32,7 +32,7 @@ These are synthetic scenario semantics for testing relationships and calculation
 Contains generated source files, OCR derivatives, canonical data, Ground Truth, per-document manifests, batch manifest, validation report and dataset index. Use this for internal QA and evaluation.
 
 ### Upload Dataset
-Contains only original PDF/XML inputs for valid generated document bundles. It excludes Ground Truth, canonical JSON, scan derivatives and corrupted-format fixtures to prevent label leakage into the ingestion pipeline. Keep Full Dataset as the evaluation reference.
+Contains the selected input artifacts under their original `documents/`, `mixed/` and `duplicate/` paths. It may include the primary PDF/XML/image inputs and explicitly selected composite or duplicate test inputs. It excludes canonical JSON, per-document manifests, Ground Truth, labels, validation reports and generated scan/page derivatives. A single sanitized root `manifest.json` is included: it contains stable document/sample IDs, input paths, byte sizes, SHA-256 hashes and relationship references only. It does not contain expected field values, classification labels or validation outcomes. This preserves the mapping between an original invoice and its adjustment/replacement, and between a source and its intentional duplicate, without leaking answer keys. Every input artifact is byte-identical to its counterpart in the Full Dataset. Keep Full Dataset as the evaluation reference.
 
 ## 5. Scope labels
 
