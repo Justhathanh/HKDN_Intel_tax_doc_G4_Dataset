@@ -570,6 +570,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
             **{key: value for key, value in expected_values.items() if key in COLUMNS},
         })
 
+    include_vat_baseline = selected_types is None or "vat_invoice" in selected_types
     next_seed = iter(range(seed * 1000, seed * 1000 + 100_000))
 
     def extended_xml(document: dict) -> bytes:
@@ -597,35 +598,36 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
         ET.indent(root)
         return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
-    with tempfile.TemporaryDirectory() as tmp:
-        for direction in ("incoming", "outgoing"):
-            for i in range(count):
-                # Mọi định dạng trong cùng folder phải biểu diễn cùng một chứng từ.
-                inv = invoice_for(company, direction, next(next_seed))
-                doc_id = f"vat-{direction}-{i + 1:03d}"
-                xml_rel = f"documents/{doc_id}/{doc_id}.xml"
-                path_of(xml_rel).write_bytes(hdon_xml(inv))
-                record(xml_rel, "xml", "extract", inv, direction, "tct-hdon-v1",
-                       available_fields=XML_EXTRACTABLE_FIELDS)
+    if include_vat_baseline:
+        with tempfile.TemporaryDirectory() as tmp:
+            for direction in ("incoming", "outgoing"):
+                for i in range(count):
+                    # Mọi định dạng trong cùng folder phải biểu diễn cùng một chứng từ.
+                    inv = invoice_for(company, direction, next(next_seed))
+                    doc_id = f"vat-{direction}-{i + 1:03d}"
+                    xml_rel = f"documents/{doc_id}/{doc_id}.xml"
+                    path_of(xml_rel).write_bytes(hdon_xml(inv))
+                    record(xml_rel, "xml", "extract", inv, direction, "tct-hdon-v1",
+                           available_fields=XML_EXTRACTABLE_FIELDS)
 
-                for layout in ("A", "B"):
-                    # Layout A is the canonical PDF referenced by mixed-document generation.
-                    # Layout B is a separate representation with its own collision-safe identity.
-                    stem = doc_id if layout == "A" else f"{doc_id}-layout-b"
-                    rel = f"documents/{doc_id}/{stem}.pdf"
-                    (export_pdf if layout == "A" else layout_b)(inv, path_of(rel))
-                    record(rel, "pdf_digital", "extract", inv, direction, layout)
+                    for layout in ("A", "B"):
+                        # Layout A is the canonical PDF referenced by mixed-document generation.
+                        # Layout B is a separate representation with its own collision-safe identity.
+                        stem = doc_id if layout == "A" else f"{doc_id}-layout-b"
+                        rel = f"documents/{doc_id}/{stem}.pdf"
+                        (export_pdf if layout == "A" else layout_b)(inv, path_of(rel))
+                        record(rel, "pdf_digital", "extract", inv, direction, layout)
 
-                bundle = Path(tmp) / doc_id
-                write_bundle(inv, bundle)
-                for source, suffix, case in (
-                    ("invoice_scan.pdf", "_scan.pdf", "pdf_scan"),
-                    ("images/page-001.png", ".png", "image_png"),
-                    ("images/page-001_blur.jpg", ".jpg", "image_blur"),
-                ):
-                    rel = f"documents/{doc_id}/{doc_id}{suffix}"
-                    shutil.copy(bundle / source, path_of(rel))
-                    record(rel, case, "extract", inv, direction, "A")
+                    bundle = Path(tmp) / doc_id
+                    write_bundle(inv, bundle)
+                    for source, suffix, case in (
+                        ("invoice_scan.pdf", "_scan.pdf", "pdf_scan"),
+                        ("images/page-001.png", ".png", "image_png"),
+                        ("images/page-001_blur.jpg", ".jpg", "image_blur"),
+                    ):
+                        rel = f"documents/{doc_id}/{doc_id}{suffix}"
+                        shutil.copy(bundle / source, path_of(rel))
+                        record(rel, case, "extract", inv, direction, "A")
 
     # Explicitly selected Core document types: one canonical record -> PDF, PNG and XML.
     # VAT is already covered by the acceptance baseline above.
@@ -710,104 +712,114 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
                         expected_document_type_override=type_key,
                     )
 
-    # Controlled business-invalid examples retain the original values as Ground Truth.
-    # The rendered input contains exactly the named mutation.
-    invalid_kinds = (
-        "invalid_tax_code",
-        "invalid_vat_rate",
-        "missing_buyer_name",
-        "negative_qty",
-    )
-    for direction in ("incoming", "outgoing"):
-        for error_kind in invalid_kinds:
-            current_seed = next(next_seed)
-            original = invoice_for(company, direction, current_seed)
-            expected_values = truth(original)
-            mutated = mutate_invoice(
-                original,
-                seed=current_seed + 1,
-                error_kind=error_kind,
-            )
-            scenario_id = f"invalid-{error_kind}-{direction}-{current_seed}"
+    if include_vat_baseline:
+        # Controlled business-invalid examples retain the original values as Ground Truth.
+        # The rendered input contains exactly the named mutation.
+        invalid_kinds = (
+            "invalid_tax_code",
+            "invalid_vat_rate",
+            "missing_buyer_name",
+            "negative_qty",
+        )
+        for direction in ("incoming", "outgoing"):
+            for error_kind in invalid_kinds:
+                current_seed = next(next_seed)
+                original = invoice_for(company, direction, current_seed)
+                expected_values = truth(original)
+                mutated = mutate_invoice(
+                    original,
+                    seed=current_seed + 1,
+                    error_kind=error_kind,
+                )
+                scenario_id = f"invalid-{error_kind}-{direction}-{current_seed}"
 
-            pdf_rel = f"business-invalid/{error_kind}-{direction}.pdf"
-            export_pdf(mutated, path_of(pdf_rel))
-            record(
-                pdf_rel,
-                f"business_invalid_{error_kind}",
-                "needs_review",
-                mutated,
-                direction,
-                "A",
-                ground_truth=expected_values,
-                expected_error=error_kind,
-                scenario_id=scenario_id,
-            )
-
-            if error_kind == "invalid_tax_code":
-                xml_rel = f"business-invalid/{error_kind}-{direction}.xml"
-                path_of(xml_rel).write_bytes(hdon_xml(mutated))
+                pdf_rel = f"business-invalid/{error_kind}-{direction}.pdf"
+                export_pdf(mutated, path_of(pdf_rel))
                 record(
-                    xml_rel,
+                    pdf_rel,
                     f"business_invalid_{error_kind}",
                     "needs_review",
                     mutated,
                     direction,
-                    "tct-hdon-v1",
+                    "A",
                     ground_truth=expected_values,
                     expected_error=error_kind,
                     scenario_id=scenario_id,
-                    available_fields=XML_EXTRACTABLE_FIELDS,
                 )
 
-    # Cặp XML + PDF của cùng một hóa đơn (ING 06)
-    inv = invoice_for(company, "incoming", next(next_seed))
-    path_of("pair/pair.xml").write_bytes(hdon_xml(inv))
-    export_pdf(inv, path_of("pair/pair.pdf"))
-    record(
-        "pair/pair.xml", "related_pair", "one_canonical_record", inv, "incoming",
-        scenario_id="PAIR-001",
-        available_fields=XML_EXTRACTABLE_FIELDS,
-    )
-    record(
-        "pair/pair.pdf", "related_pair", "one_canonical_record", inv, "incoming",
-        scenario_id="PAIR-001",
-    )
+                if error_kind == "invalid_tax_code":
+                    xml_rel = f"business-invalid/{error_kind}-{direction}.xml"
+                    path_of(xml_rel).write_bytes(hdon_xml(mutated))
+                    record(
+                        xml_rel,
+                        f"business_invalid_{error_kind}",
+                        "needs_review",
+                        mutated,
+                        direction,
+                        "tct-hdon-v1",
+                        ground_truth=expected_values,
+                        expected_error=error_kind,
+                        scenario_id=scenario_id,
+                        available_fields=XML_EXTRACTABLE_FIELDS,
+                    )
 
-    source_invoice_xml = "documents/vat-incoming-001/vat-incoming-001.xml"
-    shutil.copy(files / source_invoice_xml, path_of("duplicate/same-bytes.xml"))
-    record(
-        "duplicate/same-bytes.xml",
-        "duplicate",
-        "duplicate",
-        inv=invoice_for(company, "incoming", seed * 1000),
-        duplicate_of=source_invoice_xml,
-        scenario_id="DUPLICATE-001",
-        available_fields=XML_EXTRACTABLE_FIELDS,
-    )
+        # Cặp XML + PDF của cùng một hóa đơn (ING 06)
+        inv = invoice_for(company, "incoming", next(next_seed))
+        path_of("pair/pair.xml").write_bytes(hdon_xml(inv))
+        export_pdf(inv, path_of("pair/pair.pdf"))
+        record(
+            "pair/pair.xml", "related_pair", "one_canonical_record", inv, "incoming",
+            scenario_id="PAIR-001",
+            available_fields=XML_EXTRACTABLE_FIELDS,
+        )
+        record(
+            "pair/pair.pdf", "related_pair", "one_canonical_record", inv, "incoming",
+            scenario_id="PAIR-001",
+        )
 
-    other = dict(company, tax_code=OTHER_TAX_IDS[0], legal_name="CÔNG TY KHÁC (GIẢ LẬP)")
-    inv = invoice_for(other, "incoming", next(next_seed))
-    inv.seller.tax_code = OTHER_TAX_IDS[1]
-    path_of("entity/wrong-entity.xml").write_bytes(hdon_xml(inv))
-    record(
-        "entity/wrong-entity.xml", "wrong_entity", "reject_or_flag", inv,
-        expected_error="entity_mismatch",
-        scenario_id="ENTITY-MISMATCH-001",
-        available_fields=XML_EXTRACTABLE_FIELDS,
-    )
+        source_invoice_xml = "documents/vat-incoming-001/vat-incoming-001.xml"
+        shutil.copy(files / source_invoice_xml, path_of("duplicate/same-bytes.xml"))
+        record(
+            "duplicate/same-bytes.xml",
+            "duplicate",
+            "duplicate",
+            inv=invoice_for(company, "incoming", seed * 1000),
+            duplicate_of=source_invoice_xml,
+            scenario_id="DUPLICATE-001",
+            available_fields=XML_EXTRACTABLE_FIELDS,
+        )
+
+        other = dict(company, tax_code=OTHER_TAX_IDS[0], legal_name="CÔNG TY KHÁC (GIẢ LẬP)")
+        inv = invoice_for(other, "incoming", next(next_seed))
+        inv.seller.tax_code = OTHER_TAX_IDS[1]
+        path_of("entity/wrong-entity.xml").write_bytes(hdon_xml(inv))
+        record(
+            "entity/wrong-entity.xml", "wrong_entity", "reject_or_flag", inv,
+            expected_error="entity_mismatch",
+            scenario_id="ENTITY-MISMATCH-001",
+            available_fields=XML_EXTRACTABLE_FIELDS,
+        )
 
     for doc_layout in ("A", "B"):
         for i in range(count):
             rel = f"receipt/{doc_layout}-{i + 1:03d}.pdf"
             receipt(path_of(rel), doc_layout, company, next(next_seed), "Đã tiếp nhận" if i % 2 == 0 else "Đã chấp nhận")
             record(rel, "submission_receipt", "classify", layout=doc_layout)
-    for i in range(count):
-        rel = f"notice/{i + 1:03d}.pdf"
-        notice = create_extended_document("tax_notice", seed=next(next_seed))
-        notice.recipient_name, notice.recipient_tax_code = company["legal_name"], company["tax_code"]
-        render_extended_pdf(notice, path_of(rel))
-        record(rel, "tax_notice", "classify", layout="A")
+    if selected_types is None:
+        for i in range(count):
+            rel = f"notice/{i + 1:03d}.pdf"
+            notice = create_extended_document("tax_notice", seed=next(next_seed))
+            notice.recipient_name, notice.recipient_tax_code = company["legal_name"], company["tax_code"]
+            render_extended_pdf(notice, path_of(rel))
+            record(rel, "tax_notice", "classify", layout="A")
+
+    mixed_source_row = next(
+        (row for row in rows if row.get("expected") == "extract" and Path(row["file"]).suffix.lower() == ".pdf"),
+        None,
+    )
+    if mixed_source_row is None:
+        raise RuntimeError("Selected document types did not produce a PDF for mixed acceptance fixture")
+    mixed_source_path = files / mixed_source_row["file"]
 
     for i in range(20):
         rel = f"unknown/{i + 1:03d}.pdf"
@@ -832,38 +844,39 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
         for _ in range(31):
             doc.new_page()
         doc.save(path_of("unsafe/31-pages.pdf"))
-    # Exercise exact input limits and just-over-limit cases with valid invoice content.
-    boundary_invoice = invoice_for(company, "incoming", next(next_seed))
-    with tempfile.TemporaryDirectory() as boundary_tmp:
-        boundary_source = Path(boundary_tmp) / "boundary-source.pdf"
-        export_pdf(boundary_invoice, boundary_source)
-        size_limit = 20 * 1024 * 1024
-        source_bytes = boundary_source.read_bytes()
-        if len(source_bytes) >= size_limit:
-            raise RuntimeError("Rendered boundary PDF is unexpectedly larger than 20 MiB")
-        exact_size_pdf = source_bytes + (b" " * (size_limit - len(source_bytes)))
-        path_of("boundary/size-20MiB.pdf").write_bytes(exact_size_pdf)
-        record(
-            "boundary/size-20MiB.pdf",
-            "boundary_valid",
-            "extract",
-            boundary_invoice,
-            "incoming",
-            "A-20MiB",
-        )
+    if include_vat_baseline:
+        # Exercise exact input limits and just-over-limit cases with valid invoice content.
+        boundary_invoice = invoice_for(company, "incoming", next(next_seed))
+        with tempfile.TemporaryDirectory() as boundary_tmp:
+            boundary_source = Path(boundary_tmp) / "boundary-source.pdf"
+            export_pdf(boundary_invoice, boundary_source)
+            size_limit = 20 * 1024 * 1024
+            source_bytes = boundary_source.read_bytes()
+            if len(source_bytes) >= size_limit:
+                raise RuntimeError("Rendered boundary PDF is unexpectedly larger than 20 MiB")
+            exact_size_pdf = source_bytes + (b" " * (size_limit - len(source_bytes)))
+            path_of("boundary/size-20MiB.pdf").write_bytes(exact_size_pdf)
+            record(
+                "boundary/size-20MiB.pdf",
+                "boundary_valid",
+                "extract",
+                boundary_invoice,
+                "incoming",
+                "A-20MiB",
+            )
 
-        with pymupdf.open(boundary_source) as source, pymupdf.open() as thirty_pages:
-            for _ in range(30):
-                thirty_pages.insert_pdf(source, from_page=0, to_page=0)
-            thirty_pages.save(path_of("boundary/pages-30.pdf"))
-        record(
-            "boundary/pages-30.pdf",
-            "boundary_valid",
-            "extract",
-            boundary_invoice,
-            "incoming",
-            "A-30-pages",
-        )
+            with pymupdf.open(boundary_source) as source, pymupdf.open() as thirty_pages:
+                for _ in range(30):
+                    thirty_pages.insert_pdf(source, from_page=0, to_page=0)
+                thirty_pages.save(path_of("boundary/pages-30.pdf"))
+            record(
+                "boundary/pages-30.pdf",
+                "boundary_valid",
+                "extract",
+                boundary_invoice,
+                "incoming",
+                "A-30-pages",
+            )
 
     path_of("unsafe/over-20MiB.pdf").write_bytes(exact_size_pdf + b" ")
     for path in sorted((files / "unsafe").iterdir()):
@@ -907,7 +920,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
             "company_tax_code": company["tax_code"],
             "seed": seed,
             "count_per_group": count,
-            "selected_document_types": selected_types or [],
+            "selected_document_types": selected_types if selected_types is not None else ["vat_invoice"],
             "selected_document_count_per_type_and_direction": count,
             "synthetic": True,
             "input_contract": manifest_contract,
