@@ -209,6 +209,16 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
         assert any(name.startswith("dataset/mixed/mixed") for name in full_names)
         assert "dataset/duplicate/DUP-001/DUP-001.xml" in full_names
         assert "dataset/duplicate/DUP-001/relationship.json" in full_names
+        duplicate_relationship = json.loads(
+            archive.read("dataset/duplicate/DUP-001/relationship.json").decode("utf-8")
+        )
+        assert duplicate_relationship["source_file"] == f"documents/{invoice_id}/{invoice_id}.xml"
+        assert f"dataset/{duplicate_relationship['source_file']}" in full_names
+        relationships_gt = json.loads(
+            archive.read("dataset/ground_truth/relationships.json").decode("utf-8")
+        )
+        duplicate_gt = next(item for item in relationships_gt if item["type"] == "duplicate")
+        assert duplicate_gt["source_file"] == duplicate_relationship["source_file"]
         assert not any(name.startswith("dataset/files/") for name in full_names)
 
 
