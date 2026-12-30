@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import shutil
 import uuid
@@ -150,22 +151,42 @@ def _allocate_document_dir(
     code: str | int,
     role: str | None = None,
 ) -> Path:
-    """Create a readable per-document folder without changing the random lookup code."""
-    base_name = _short_document_base(document_type, code, role)
-    candidate = base_name
-    collision_index = 2
-    while (documents_dir / candidate).exists():
-        candidate = f"{base_name}__{collision_index}"
-        collision_index += 1
-    path = documents_dir / candidate
-    path.mkdir(parents=True, exist_ok=False)
-    return path
+    """Allocate a unique type-prefixed folder with exactly one three-digit code."""
+    documents_dir.mkdir(parents=True, exist_ok=True)
+    prefix = _short_document_base(document_type, 1).removesuffix("001")
+    selected_code = int(code)
+    for _ in range(999):
+        if not 1 <= selected_code <= 999:
+            selected_code = secrets.randbelow(999) + 1
+        base_without_role = f"{prefix}{selected_code:03d}"
+        collision = any(
+            existing.is_dir()
+            and (
+                existing.name == base_without_role
+                or existing.name.startswith(f"{base_without_role}_")
+            )
+            for existing in documents_dir.iterdir()
+        )
+        if not collision:
+            base_name = _short_document_base(document_type, selected_code, role)
+            path = documents_dir / base_name
+            path.mkdir(parents=True, exist_ok=False)
+            return path
+        selected_code = secrets.randbelow(999) + 1
+    raise ValueError(f"No free three-digit filename code remains for {document_type}")
+
+
+def _folder_filename_code(document_dir: Path) -> str:
+    match = re.search(r"(\\d{3})(?:_[a-z][a-z0-9_-]*)?$", document_dir.name)
+    if not match:
+        raise ValueError(f"Document folder does not follow the three-digit naming contract: {document_dir.name}")
+    return match.group(1)
 
 
 def _record_folder_metadata(document_dir: Path, filename_code: int) -> None:
     manifest_path = document_dir / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    manifest["filename_code"] = f"{filename_code:03d}"
+    manifest["filename_code"] = _folder_filename_code(document_dir)
     manifest["folder_name"] = document_dir.name
     manifest["relative_path"] = document_dir.relative_to(document_dir.parents[1]).as_posix()
     manifest_path.write_text(
@@ -400,7 +421,7 @@ def create_batch(
                     "validation_status": "passed",
                     "series": invoice.series,
                     "invoice_number": invoice.invoice_number,
-                    "filename_code": f"{filename_code:03d}",
+                    "filename_code": _folder_filename_code(output_dir),
                     "folder_name": output_dir.name,
                     "relative_path": output_dir.relative_to(batch_dir).as_posix(),
                 }
@@ -576,7 +597,7 @@ def create_batch(
                         "related_document_id": doc.document_id,
                         "series": original_series,
                         "invoice_number": original_invoice_number,
-                        "filename_code": f"{filename_code:03d}",
+                        "filename_code": _folder_filename_code(output_dir),
                         "folder_name": original_dir.name,
                         "relative_path": original_dir.relative_to(batch_dir).as_posix(),
                     }
@@ -638,7 +659,7 @@ def create_batch(
                         "scenario_role": doc.metadata["role"],
                         "related_document_id": doc.metadata["references_document_id"],
                     } if type_key in {"adjustment_invoice", "replacement_invoice"} else {}),
-                    "filename_code": f"{filename_code:03d}",
+                    "filename_code": _folder_filename_code(output_dir),
                     "folder_name": output_dir.name,
                     "relative_path": output_dir.relative_to(batch_dir).as_posix(),
                 }
@@ -765,7 +786,7 @@ def create_batch(
         "adjustment_original_type": adjustment_original_type,
         "synthetic": True,
         "seed": seed,
-        "filename_code_policy": "random_001_999_human_lookup_only_collisions_allowed",
+        "filename_code_policy": "random_001_999_unique_per_document_type_no_collision_suffix",
         "count_per_type": count_per_type,
         "requested_count_by_type": effective_counts,
         "valid_count": sum(valid_count_by_type.values()),
