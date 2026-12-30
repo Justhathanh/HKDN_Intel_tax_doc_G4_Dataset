@@ -826,7 +826,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
         text_pdf(path_of(rel), ["THỰC ĐƠN TIỆC CUỐI NĂM" if i % 2 else "BIÊN BẢN HỌP NỘI BỘ", f"Bản số {i + 1}"])
         record(rel, "unknown", "needs_review")
         rel = f"mixed/{i + 1:03d}.pdf"
-        with pymupdf.open(files / "documents/vat-incoming-001/vat-incoming-001.pdf") as merged, \
+        with pymupdf.open(mixed_source_path) as merged, \
                 pymupdf.open(files / f"receipt/A-{i % count + 1:03d}.pdf") as second:
             merged.insert_pdf(second)
             merged.set_metadata({"subject": f"mixed-{i}"})
