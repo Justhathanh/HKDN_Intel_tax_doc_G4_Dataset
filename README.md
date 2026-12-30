@@ -169,13 +169,13 @@ Chế độ này tạo đồng thời thư mục pack, Upload ZIP và Full Datas
 ```text
 dataset/
 ├── documents/
-│   └── vat-incoming-001/
-│       ├── vat-incoming-001.pdf
-│       ├── vat-incoming-001-layout-b.pdf
-│       ├── vat-incoming-001_scan.pdf
-│       ├── vat-incoming-001.jpg
-│       ├── vat-incoming-001.png
-│       └── vat-incoming-001.xml
+│   └── tax_invoice467/
+│       ├── tax_invoice467.pdf
+│       ├── tax_invoice467-layout-b.pdf
+│       ├── tax_invoice467_scan.pdf
+│       ├── tax_invoice467.jpg
+│       ├── tax_invoice467.png
+│       └── tax_invoice467.xml
 ├── mixed/
 ├── duplicate/
 ├── ground_truth/
