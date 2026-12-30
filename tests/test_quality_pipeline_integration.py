@@ -162,6 +162,24 @@ def test_upload_manifest_preserves_adjustment_original_relationship(tmp_path, mo
     assert set(adjustment["artifacts"]).issubset(names)
     assert "manifest.json" in names
 
+    with zipfile.ZipFile(full_archive) as full:
+        full_names = set(full.namelist())
+        relationship_path = (
+            f"dataset/documents/{adjustment['folder_name']}/relationship.json"
+        )
+        assert relationship_path in full_names
+        relationship = json.loads(full.read(relationship_path).decode("utf-8"))
+        assert relationship["document_id"] == adjustment["document_id"]
+        assert relationship["related_document_id"] == original["document_id"]
+        assert (
+            f"dataset/documents/{adjustment['folder_name']}/"
+            f"{adjustment['folder_name']}.pdf"
+        ) in full_names
+        assert (
+            f"dataset/documents/{adjustment['folder_name']}/"
+            f"{adjustment['folder_name']}.xml"
+        ) in full_names
+
 
 def test_mixed_dataset_has_unique_components_and_page_level_ground_truth(tmp_path, monkeypatch):
     monkeypatch.setattr(batch_generator, "OUTPUT_ROOT", tmp_path)
