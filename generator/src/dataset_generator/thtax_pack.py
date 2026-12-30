@@ -353,6 +353,36 @@ def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[
                 if path.is_file():
                     archive.write(path, path.relative_to(root.parent).as_posix())
 
+    # Refuse to publish a Full ZIP whose paths or catalog references do not resolve.
+    with zipfile.ZipFile(archive_path) as archive:
+        names = set(archive.namelist())
+        required = {
+            "dataset/manifest.json", "dataset/dataset_index.csv",
+            "dataset/validation_report.json",
+            "dataset/ground_truth/documents.json", "dataset/ground_truth/fields.json",
+            "dataset/ground_truth/classification.json",
+            "dataset/ground_truth/relationships.json", "dataset/ground_truth/pages.json",
+        }
+        if not required.issubset(names) or any(not name.startswith("dataset/") for name in names):
+            raise RuntimeError("Full Dataset ZIP does not match the dataset/ root contract")
+        full_manifest = json.loads(archive.read("dataset/manifest.json").decode("utf-8"))
+        missing_artifacts = [
+            path for path in full_manifest.get("files", {}).values()
+            if f"dataset/{path}" not in names
+        ]
+        if missing_artifacts:
+            raise RuntimeError(f"Full Dataset ZIP manifest references missing paths: {missing_artifacts[:10]}")
+        for catalog in ("documents.json", "pages.json"):
+            payload = json.loads(archive.read(f"dataset/ground_truth/{catalog}").decode("utf-8"))
+            refs = (
+                [path for item in payload for path in item.get("artifacts", [])]
+                if catalog == "documents.json"
+                else [item.get("path") for item in payload if item.get("path")]
+            )
+            unresolved = [path for path in refs if f"dataset/{path}" not in names]
+            if unresolved:
+                raise RuntimeError(f"Ground Truth {catalog} references missing paths: {unresolved[:10]}")
+
 
 def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42) -> Path:
     """Sinh bộ kiểm thử cho một pháp nhân. Trả về thư mục; ZIP upload và ZIP đầy đủ nằm cạnh nó."""
