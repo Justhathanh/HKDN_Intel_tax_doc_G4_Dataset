@@ -5,6 +5,7 @@ import csv
 import hashlib
 import json
 import random
+import re
 from collections import Counter
 import shutil
 import tempfile
@@ -442,7 +443,10 @@ def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[
                 stem.startswith(f"{folder}_page_") and stem.removeprefix(f"{folder}_page_").isdigit()
             ):
                 naming_errors.append(name)
-            if not (folder.endswith(tuple(f"{n:03d}" for n in range(1, 1000))) or folder.startswith("DUP-")):
+            if not re.fullmatch(
+                r"(?:tax_invoice|sales_invoice|adjustment_invoice|replacement_invoice|pit_withholding|fee_receipt|state_budget_payment|tax_notice|submission_receipt|unknown_document|invalid_input|document)\\d{3}",
+                folder,
+            ):
                 naming_errors.append(name)
         if naming_errors:
             raise RuntimeError(f"Full Dataset ZIP contains non-canonical document names: {naming_errors[:10]}")
@@ -1014,12 +1018,12 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
                     and PurePosixPath(item["input_path"]).parts[0] == "inputs"
                     and PurePosixPath(item["input_path"]).parts[1] == item["document_id"]
                     and (
-                        item["document_id"].startswith("DUP-")
-                        or item["document_id"].startswith("mixed")
-                        or (
-                            len(item["document_id"]) >= 4
-                            and item["document_id"][-3:].isdigit()
-                        )
+                        re.fullmatch(r"DUP-\\d{3}", item["document_id"]) is not None
+                        or re.fullmatch(r"mixed\\d{3}", item["document_id"]) is not None
+                        or re.fullmatch(
+                            r"(?:tax_invoice|sales_invoice|adjustment_invoice|replacement_invoice|pit_withholding|fee_receipt|state_budget_payment|tax_notice|submission_receipt|unknown_document|invalid_input|document)\\d{3}",
+                            item["document_id"],
+                        ) is not None
                     )
                     and PurePosixPath(item["input_path"]).stem in {
                         item["document_id"],
