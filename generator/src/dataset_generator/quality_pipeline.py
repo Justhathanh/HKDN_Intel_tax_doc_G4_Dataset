@@ -318,14 +318,14 @@ def build_duplicate_sample(batch_dir: Path, code: int = 1) -> dict[str, Any] | N
         return None
 
     canonical, source_dir, source_file = sorted(candidates, key=lambda item: item[0]["document_id"])[0]
-    sample_dir = batch_dir / "duplicate" / f"duplicate{code:03d}"
+    sample_dir = batch_dir / "duplicate" / f"DUP-{code:03d}"
     sample_dir.mkdir(parents=True, exist_ok=False)
-    duplicate_path = sample_dir / f"duplicate{code:03d}{source_file.suffix.lower()}"
+    duplicate_path = sample_dir / f"DUP-{code:03d}{source_file.suffix.lower()}"
     shutil.copy2(source_file, duplicate_path)
     digest = sha256_file(duplicate_path)
     source_relative = source_file.relative_to(batch_dir).as_posix()
     relationship = {
-        "sample_id": f"DUPLICATE-{code:03d}",
+        "sample_id": f"DUP-{code:03d}",
         "duplicate_of_document_id": canonical["document_id"],
         "source_artifact": source_relative,
         "duplicate_artifact": duplicate_path.relative_to(batch_dir).as_posix(),
@@ -507,7 +507,7 @@ def write_ground_truth_catalogs(batch_dir: Path, mixed_manifest: dict[str, Any] 
             "relative_path": f'mixed/{mixed_manifest["sample_id"].lower().replace("-", "")}',
             "expected_outcome": mixed_manifest["expected_outcome"],
         })
-    for rel_path in sorted((batch_dir / "duplicate").glob("duplicate*/relationship.json")) if (batch_dir / "duplicate").exists() else []:
+    for rel_path in sorted((batch_dir / "duplicate").glob("*/relationship.json")) if (batch_dir / "duplicate").exists() else []:
         relation = json.loads(rel_path.read_text(encoding="utf-8"))
         duplicates.append(relation)
         index_rows.append({
