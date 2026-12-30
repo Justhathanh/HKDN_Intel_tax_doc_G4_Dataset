@@ -204,6 +204,7 @@ def test_mixed_dataset_has_unique_components_and_page_level_ground_truth(tmp_pat
     batch_dir = full_archive.with_suffix("")
     mixed_dirs = list((batch_dir / "mixed").glob("mixed*"))
     assert len(mixed_dirs) == 1
+    assert mixed_dirs[0].name == "mixed001"
 
     mixed_manifest = json.loads(
         (mixed_dirs[0] / "manifest.json").read_text(encoding="utf-8")
