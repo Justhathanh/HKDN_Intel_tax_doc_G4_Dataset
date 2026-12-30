@@ -417,7 +417,7 @@ def render_extended_pdf(doc: ExtendedDocument, path: Path):
     story.extend([
         Paragraph(header_text, cell_c),
         Spacer(1, 2 * mm),
-        Paragraph("DỮ LIỆU TỔNG HỢP - KHÔNG PHẢI CHỨNG TỪ ĐÃ PHÁT HÀNH", wm_style),
+        Paragraph("DỮ LIỆU GIẢ LẬP - KHÔNG CÓ GIÁ TRỊ PHÁP LÝ", wm_style),
         Spacer(1, 3 * mm),
     ])
 
