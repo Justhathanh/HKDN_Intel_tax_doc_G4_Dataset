@@ -1,0 +1,122 @@
+import csv
+import hashlib
+import json
+import zipfile
+
+from dataset_generator import batch_generator
+
+
+COMPANY = {
+    "id": "quality-integration-company",
+    "name": "Công ty kiểm thử chất lượng",
+    "legal_name": "CÔNG TY KIỂM THỬ CHẤT LƯỢNG (GIẢ LẬP)",
+    "tax_code": "9912345678",
+    "industry": "Software",
+    "address": "Địa chỉ giả lập",
+}
+
+
+def test_create_batch_integrates_quality_pipeline_and_upload_manifest(tmp_path, monkeypatch):
+    monkeypatch.setattr(batch_generator, "OUTPUT_ROOT", tmp_path)
+
+    full_archive = batch_generator.create_batch(
+        company=COMPANY,
+        document_types=["vat_invoice"],
+        direction="incoming",
+        count_per_type=1,
+        seed=20261230,
+        include_negative=False,
+    )
+    batch_dir = full_archive.with_suffix("")
+    upload_archive = batch_dir.with_name(f"{batch_dir.name}-upload.zip")
+
+    assert full_archive.is_file()
+    assert upload_archive.is_file()
+    assert (batch_dir / "quality_report.json").is_file()
+    assert (batch_dir / "manifest.json").is_file()
+    assert (batch_dir / "dataset_index.csv").is_file()
+
+    package_manifest = json.loads((batch_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert len(package_manifest["documents"]) == 1
+    document = package_manifest["documents"][0]
+    document_dir = batch_dir / document["folder"]
+
+    page_data = json.loads((document_dir / "pages.json").read_text(encoding="utf-8"))
+    assert page_data["is_multi_page"] is True
+    assert page_data["page_count"] > 1
+    assert len(page_data["pages"]) == page_data["page_count"]
+    assert all((document_dir / artifact).is_file()
+               for page in page_data["pages"] for artifact in page["artifacts"])
+
+    duplicate_dirs = list((batch_dir / "duplicate").glob("duplicate*"))
+    assert len(duplicate_dirs) == 1
+    duplicate_relation = json.loads(
+        (duplicate_dirs[0] / "relationship.json").read_text(encoding="utf-8")
+    )
+    assert duplicate_relation["duplicate_of_document_id"] == document["document_id"]
+
+    report = json.loads((batch_dir / "quality_report.json").read_text(encoding="utf-8"))
+    assert report["status"] == "passed"
+    check_status = {item["check"]: item["status"] for item in report["checks"]}
+    assert check_status["unique_business_content"] == "passed"
+    assert check_status["multi_page_render_and_mapping"] == "passed"
+    assert check_status["duplicate_reference_integrity"] == "passed"
+    assert check_status["upload_manifest_integrity_and_relationships"] == "passed"
+
+    with zipfile.ZipFile(upload_archive) as upload:
+        upload_names = set(upload.namelist())
+        assert "manifest.json" in upload_names
+        assert any(name.startswith("documents/") and name.endswith(".pdf") for name in upload_names)
+        assert any(name.startswith("documents/") and name.endswith(".xml") for name in upload_names)
+        assert any(name.startswith("duplicate/") and name.endswith(".pdf") for name in upload_names)
+        assert not any("ground_truth" in name for name in upload_names)
+        assert not any(name.endswith("canonical.json") for name in upload_names)
+        assert not any(name.endswith("_scan.pdf") for name in upload_names)
+        assert not any(name.endswith("quality_report.json") for name in upload_names)
+
+        for item in package_manifest["input_artifacts"]:
+            data = upload.read(item["path"])
+            assert hashlib.sha256(data).hexdigest() == item["sha256"]
+
+    with zipfile.ZipFile(full_archive) as full:
+        full_names = set(full.namelist())
+    assert "manifest.json" in full_names
+    assert "batch_manifest.json" in full_names
+    assert "validation_report.json" in full_names
+    assert "quality_report.json" in full_names
+    assert "ground_truth/documents.json" in full_names
+    assert "ground_truth/fields.json" in full_names
+    assert "ground_truth/relationships.json" in full_names
+    assert "ground_truth/duplicates.json" in full_names
+
+
+def test_upload_manifest_preserves_adjustment_original_relationship(tmp_path, monkeypatch):
+    monkeypatch.setattr(batch_generator, "OUTPUT_ROOT", tmp_path)
+
+    full_archive = batch_generator.create_batch(
+        company=COMPANY,
+        document_types=["vat_invoice", "adjustment_invoice"],
+        direction="incoming",
+        count_per_type=1,
+        seed=20261231,
+        include_negative=False,
+        allow_unverified=True,
+        adjustment_original_type="vat_invoice",
+        counts_by_type={"vat_invoice": 1, "adjustment_invoice": 1},
+    )
+    batch_dir = full_archive.with_suffix("")
+    package_manifest = json.loads((batch_dir / "manifest.json").read_text(encoding="utf-8"))
+    by_type = {}
+    for item in package_manifest["documents"]:
+        by_type.setdefault(item["document_type"], []).append(item)
+
+    original = by_type["vat_invoice"][0]
+    adjustment = by_type["adjustment_invoice"][0]
+    assert adjustment["relationship"]["related_document_id"] == original["document_id"]
+
+    upload_archive = batch_dir.with_name(f"{batch_dir.name}-upload.zip")
+    with zipfile.ZipFile(upload_archive) as upload:
+        names = set(upload.namelist())
+    assert set(original["artifacts"]).issubset(names)
+    assert set(adjustment["artifacts"]).issubset(names)
+    assert "manifest.json" in names
