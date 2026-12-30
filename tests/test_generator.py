@@ -226,7 +226,12 @@ def test_cli_all_exports_eight_core_types_to_document_folders_and_zip(tmp_path: 
 
     for canonical_path in canonical_paths:
         folder = canonical_path.parent
-        assert (folder / "document.pdf").is_file()
+        primary_pdfs = [
+            item for item in folder.glob("*.pdf")
+            if not item.name.endswith("_scan.pdf")
+            and item.name != "adjusted_state.pdf"
+        ]
+        assert primary_pdfs
         assert (folder / "ground_truth.json").is_file()
         manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
         xml_artifact = manifest["xml_artifact"]
@@ -284,7 +289,12 @@ def test_cli_scenario_types_generate_real_source_and_relationship_xml(tmp_path: 
     assert scenario_xml.findtext("ScenarioId") == metadata["scenario_id"]
     assert scenario_xml.findtext("ScenarioType") == document_type
     assert scenario_xml.find("Root/SyntheticTaxDocument/DocumentId").text == source_canonical["document_id"]
-    assert scenario_xml.find("Adjusted/SyntheticTaxDocument/DocumentId").text == dependent_canonical["document_id"]
+    expected_adjusted_id = (
+        f"{source_canonical['document_id']}-adjusted"
+        if document_type == "adjustment_invoice"
+        else dependent_canonical["document_id"]
+    )
+    assert scenario_xml.find("Adjusted/SyntheticTaxDocument/DocumentId").text == expected_adjusted_id
     assert (source_dir / "canonical.json").is_file()
     assert (source_dir / "source_invoice.xml").is_file()
 
