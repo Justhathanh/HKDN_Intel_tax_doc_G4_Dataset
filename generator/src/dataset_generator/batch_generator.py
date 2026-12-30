@@ -18,6 +18,13 @@ from .registry import DOCUMENT_TYPE_REGISTRY
 from .validation import validate_invoice
 from .extended_validation import validate_extended_document
 from .bundle_tools import add_xml_and_refresh_manifest, add_adjustment_scenario_xml, build_dataset_index, create_upload_archive
+from .quality_pipeline import (
+    add_page_assets,
+    build_duplicate_sample,
+    build_mixed_sample,
+    expand_invoice_for_multi_page,
+    finalize_dataset_quality,
+)
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -348,6 +355,10 @@ def create_batch(
             if type_key == "vat_invoice":
                 invoice = create_sample_invoice(current_seed, scenario="valid")
                 _apply_company_to_vat(invoice, company, direction)
+                if index == 0:
+                    # One requested invoice becomes the explicit multi-page fixture;
+                    # its document ID and folder remain unchanged.
+                    expand_invoice_for_multi_page(invoice, seed=current_seed)
 
                 seen = {
                     (record["series"], record["invoice_number"])
@@ -368,6 +379,8 @@ def create_batch(
                 short_base = _short_document_base(type_key, filename_code)
                 _rename_pdf_artifacts(output_dir, short_base, "invoice.pdf")
                 add_xml_and_refresh_manifest(output_dir, f"{short_base}.xml")
+                if index == 0:
+                    add_page_assets(output_dir, short_base, invoice.to_dict())
                 _record_folder_metadata(output_dir, filename_code)
 
                 record = {
@@ -784,10 +797,36 @@ def create_batch(
     )
 
     build_dataset_index(batch_dir)
-    create_upload_archive(batch_dir)
-    zip_path = shutil.make_archive(
-        str(batch_dir),
-        "zip",
-        root_dir=str(batch_dir),
+
+    # Mixed is emitted only when the selected batch explicitly contains all
+    # component types; it never silently introduces unrequested document types.
+    mixed_manifest = None
+    if {"vat_invoice", "sales_invoice", "fee_receipt"}.issubset(set(document_types)):
+        mixed_manifest = build_mixed_sample(
+            batch_dir=batch_dir,
+            company=company,
+            seed=seed,
+            direction=direction,
+            code=secrets.randbelow(999) + 1,
+        )
+
+    duplicate_relation = build_duplicate_sample(
+        batch_dir,
+        code=secrets.randbelow(999) + 1,
     )
+    zip_path, upload_path, quality_report = finalize_dataset_quality(
+        batch_dir,
+        mixed_manifest=mixed_manifest,
+        duplicate_relation=duplicate_relation,
+    )
+    manifest["quality_status"] = quality_report["status"]
+    manifest["full_dataset_archive"] = zip_path.name
+    manifest["upload_dataset_archive"] = upload_path.name
+    (batch_dir / "batch_manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    # Rebuild after the final metadata update so the archive is self-contained.
+    from .quality_pipeline import create_deterministic_full_archive
+    zip_path = create_deterministic_full_archive(batch_dir)
     return Path(zip_path)
