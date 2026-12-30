@@ -210,8 +210,6 @@ def _document_id_for_row(row: dict) -> str:
         return "DUP-001"
     if row.get("case") == "related_pair":
         return "PAIR-001"
-    if row.get("case") == "pdf_digital" and row.get("layout") == "B":
-        return f"{parts[1]}-layout-b"
     if parts[0] == "documents":
         return parts[1]
     if parts[0] == "business-invalid":
@@ -225,7 +223,12 @@ def _document_id_for_row(row: dict) -> str:
 
 def _artifact_filename(row: dict, document_id: str) -> str:
     suffix = Path(row["file"]).suffix.lower()
-    stem = f"{document_id}_scan" if row.get("case") == "pdf_scan" else document_id
+    if row.get("case") == "pdf_scan":
+        stem = f"{document_id}_scan"
+    elif row.get("case") == "pdf_digital" and row.get("layout") == "B":
+        stem = f"{document_id}-layout-b"
+    else:
+        stem = document_id
     return f"{stem}{suffix}"
 
 
