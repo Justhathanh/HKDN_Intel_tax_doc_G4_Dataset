@@ -664,12 +664,23 @@ def create_deterministic_full_archive(batch_dir: Path) -> Path:
 
         # Flatten page images into the document folder. The first page uses
         # the short canonical stem; subsequent pages retain their page number.
-        image_files = sorted((document_dir / "images").glob("*")) if (document_dir / "images").is_dir() else []
+        image_root = document_dir / "images"
+        page_mapping_path = document_dir / "pages.json"
+        if page_mapping_path.is_file():
+            page_mapping = json.loads(page_mapping_path.read_text(encoding="utf-8"))
+            mapped_images = [
+                image_root / artifact
+                for page in page_mapping.get("pages", [])
+                for artifact in page.get("artifacts", [])
+            ]
+            image_files = sorted(set(mapped_images))
+        else:
+            image_files = sorted(image_root.glob("*")) if image_root.is_dir() else []
         for image_path in image_files:
             if not image_path.is_file() or image_path.suffix.lower() not in {".jpg", ".jpeg", ".png"}:
                 continue
             suffix = image_path.suffix.lower()
-            match = __import__("re").search(r"page[_-]?(\d+)", image_path.stem, flags=__import__("re").I)
+            match = re.search(r"page[_-]?(\\d+)", image_path.stem, flags=re.IGNORECASE)
             page_no = int(match.group(1)) if match else 1
             image_name = (
                 f"{folder_name}{suffix}" if page_no == 1
