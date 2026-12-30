@@ -84,7 +84,7 @@ def create_extended_document(doc_type: str, seed: int = 42) -> ExtendedDocument:
             recipient_tax_code=buyer_tax,
             recipient_address=buyer_addr,
             total_amount=subtotal,
-            metadata={"form_number": "2", "series": "2C26TAA", "invoice_number": f"{seed:08d}", "tax_regime": "Trực tiếp trên doanh thu"},
+            metadata={"form_number": "02/BH", "series": "2C26TAA", "invoice_number": f"{max(1, abs(seed) % 100_000_000):08d}", "tax_regime": "Trực tiếp trên doanh thu"},
             items=items,
         )
 
@@ -112,9 +112,9 @@ def create_extended_document(doc_type: str, seed: int = 42) -> ExtendedDocument:
             recipient_address=buyer_addr,
             total_amount=total,
             metadata={
-                "form_number": "1",
+                "form_number": "01/GTGT",
                 "series": "C26TAA",
-                "invoice_number": f"{seed:08d}",
+                "invoice_number": f"{max(1, abs(seed) % 100_000_000):08d}",
                 "reference_invoice_number": orig_num,
                 "reference_series": "C26TAA",
                 "reason": reason,
@@ -177,7 +177,11 @@ def create_extended_document(doc_type: str, seed: int = 42) -> ExtendedDocument:
             recipient_tax_code=buyer_tax,
             recipient_address=buyer_addr,
             total_amount=fee_amt,
-            metadata={"template_code": "01BLP", "serial": "BL26P", "receipt_number": f"{seed:07d}"},
+            metadata={
+                "template_code": "EBL02",
+                "serial": f"{issue_dt[2:4]}TAA",
+                "receipt_number": f"{max(1, abs(seed) % 100_000_000):08d}",
+            },
             items=[{"name": "Lệ phí cấp giấy chứng nhận đăng ký kinh doanh (Mẫu)", "unit": "Lần", "quantity": Decimal("1"), "unit_price": fee_amt, "amount": fee_amt}],
         )
 
@@ -189,7 +193,7 @@ def create_extended_document(doc_type: str, seed: int = 42) -> ExtendedDocument:
             document_type="pit_withholding",
             title="CHỨNG TỪ KHẤU TRỪ THUẾ THU NHẬP CÁ NHÂN",
             issue_date=issue_dt,
-            reference_code=f"CT26T - {seed:07d}",
+            reference_code=f"CT{issue_dt[2:4]}AA - {max(1, abs(seed) % 100_000_000):08d}",
             issuer_name=seller_name,
             issuer_tax_code=seller_tax,
             issuer_address=seller_addr,
@@ -197,7 +201,19 @@ def create_extended_document(doc_type: str, seed: int = 42) -> ExtendedDocument:
             recipient_tax_code="9988776655",
             recipient_address="Quận Bình Thạnh, TP. Hồ Chí Minh",
             total_amount=tax_withheld,
-            metadata={"serial": "CT26T", "certificate_number": f"{seed:07d}", "taxable_income": income, "withheld_tax": tax_withheld, "income_period": "Tháng 10/2026"},
+            metadata={
+                "template_code": "03/TNCN",
+                "serial": f"CT{issue_dt[2:4]}AA",
+                "certificate_number": f"{max(1, abs(seed) % 100_000_000):08d}",
+                "taxable_income": income,
+                "compulsory_insurance": Decimal("0"),
+                "charitable_contributions": Decimal("0"),
+                "withheld_tax": tax_withheld,
+                "income_type": "Thu nhập từ tiền lương, tiền công",
+                "income_period": "Tháng 10/2026",
+                "individual_phone": "0900000000",
+                "nationality": "Việt Nam",
+            },
             items=[{"name": "Thu nhập từ tiền lương, tiền công (Khấu trừ 10%)", "unit": "Tháng", "quantity": Decimal("1"), "unit_price": income, "amount": tax_withheld}],
         )
 
@@ -250,6 +266,13 @@ def render_extended_pdf(doc: ExtendedDocument, path: Path):
             f"<br/>{identity_markup}"
             f"<br/><b>Số tham chiếu:</b> {doc.reference_code}"
         )
+    elif doc.document_type == "pit_withholding":
+        header_text = (
+            f"{format_vn_date(doc.issue_date)}"
+            f"<br/><b>Mẫu:</b> {doc.metadata['template_code']}"
+            f" &nbsp;|&nbsp; <b>Ký hiệu:</b> {doc.metadata['serial']}"
+            f" &nbsp;|&nbsp; <b>Số:</b> {doc.metadata['certificate_number']}"
+        )
     else:
         header_text = (
             f"{format_vn_date(doc.issue_date)}"
@@ -290,9 +313,20 @@ def render_extended_pdf(doc: ExtendedDocument, path: Path):
         meta_line = (
             f"<br/><b>Mẫu biên lai:</b> {doc.metadata['template_code']}"
             f" &nbsp;|&nbsp; <b>Ký hiệu:</b> {doc.metadata['serial']}"
+            f" &nbsp;|&nbsp; <b>Số biên lai:</b> {doc.metadata['receipt_number']}"
         )
     elif doc.document_type == "pit_withholding":
-        meta_line = f"<br/><b>Tổng thu nhập chịu thuế:</b> {money(doc.metadata['taxable_income'])} VND &nbsp;|&nbsp; <b>Kỳ trả thu nhập:</b> {doc.metadata['income_period']}"
+        meta_line = (
+            f"<br/><b>Mẫu chứng từ:</b> {doc.metadata['template_code']}"
+            f" &nbsp;|&nbsp; <b>Ký hiệu:</b> {doc.metadata['serial']}"
+            f" &nbsp;|&nbsp; <b>Số chứng từ:</b> {doc.metadata['certificate_number']}"
+            f"<br/><b>Loại thu nhập:</b> {doc.metadata['income_type']}"
+            f" &nbsp;|&nbsp; <b>Kỳ trả:</b> {doc.metadata['income_period']}"
+            f"<br/><b>Thu nhập chịu thuế:</b> {money(doc.metadata['taxable_income'])} VND"
+            f" &nbsp;|&nbsp; <b>Bảo hiểm bắt buộc:</b> {money(doc.metadata['compulsory_insurance'])} VND"
+            f" &nbsp;|&nbsp; <b>Khoản từ thiện:</b> {money(doc.metadata['charitable_contributions'])} VND"
+            f" &nbsp;|&nbsp; <b>Thuế đã khấu trừ:</b> {money(doc.metadata['withheld_tax'])} VND"
+        )
 
     party_tbl = Table(
         [
