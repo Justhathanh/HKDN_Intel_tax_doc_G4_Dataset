@@ -128,6 +128,14 @@ def add_page_assets(document_dir: Path, base_name: str, canonical: dict[str, Any
                 "line_items": page_items,
             })
 
+    if canonical.get("extra", {}).get("scenario") == "multi_page" and len(pages) < 2:
+        raise ValueError(
+            f"Multi-page sample did not paginate: {canonical.get('document_id')}"
+        )
+    page_numbers = [item["page_number"] for item in pages]
+    if page_numbers != list(range(1, len(pages) + 1)):
+        raise ValueError("Page assets do not map to sequential PDF pages")
+
     scan_path = document_dir / f"{base_name}_scan.pdf"
     if raster_pages:
         first, *rest = raster_pages
@@ -539,6 +547,79 @@ def validate_dataset_quality(
     add("unique_document_ids", all(document_ids) and len(document_ids) == len(set(document_ids)),
         f"{len(document_ids)} canonical documents; {len(set(document_ids))} unique IDs.")
 
+    content_fingerprints: dict[str, str] = {}
+    content_collisions: list[dict[str, str]] = []
+    for canonical_path in canonical_paths:
+        try:
+            canonical = json.loads(canonical_path.read_text(encoding="utf-8"))
+            fingerprint = _business_content_fingerprint(canonical)
+            document_id = str(canonical.get("document_id") or canonical_path.parent.name)
+            previous = content_fingerprints.get(fingerprint)
+            if previous:
+                content_collisions.append({
+                    "document_id": document_id,
+                    "same_content_as": previous,
+                })
+            else:
+                content_fingerprints[fingerprint] = document_id
+        except (OSError, json.JSONDecodeError):
+            content_collisions.append({
+                "document_id": canonical_path.parent.name,
+                "same_content_as": "unreadable_canonical",
+            })
+
+    mixed_content_collisions: list[dict[str, str]] = []
+    if mixed_manifest:
+        for component in mixed_manifest.get("components", []):
+            doc_id = component.get("document_id", "")
+            gt_path = batch_dir / "ground_truth" / "mixed_documents" / f"{doc_id}.json"
+            try:
+                mixed_record = json.loads(gt_path.read_text(encoding="utf-8"))
+                canonical = mixed_record["canonical"]
+                fingerprint = _business_content_fingerprint(canonical)
+                previous = content_fingerprints.get(fingerprint)
+                if previous:
+                    mixed_content_collisions.append({
+                        "document_id": doc_id,
+                        "same_content_as": previous,
+                    })
+                else:
+                    content_fingerprints[fingerprint] = doc_id
+            except (OSError, KeyError, json.JSONDecodeError):
+                mixed_content_collisions.append({
+                    "document_id": doc_id,
+                    "same_content_as": "missing_mixed_ground_truth",
+                })
+    add(
+        "unique_business_content",
+        not content_collisions and not mixed_content_collisions,
+        f"Document collisions: {content_collisions[:5]}; mixed collisions: {mixed_content_collisions[:5]}",
+    )
+
+    multi_page_errors = []
+    for canonical_path in canonical_paths:
+        try:
+            canonical = json.loads(canonical_path.read_text(encoding="utf-8"))
+            manifest_path = canonical_path.parent / "manifest.json"
+            document_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if document_manifest.get("is_multi_page"):
+                pages_path = canonical_path.parent / "pages.json"
+                page_data = json.loads(pages_path.read_text(encoding="utf-8"))
+                primary_pdf = canonical_path.parent / document_manifest["primary_input_artifact"]
+                with pymupdf.open(primary_pdf) as pdf:
+                    if pdf.page_count <= 1 or pdf.page_count != page_data.get("page_count"):
+                        multi_page_errors.append(canonical.get("document_id", canonical_path.parent.name))
+                page_rows = page_data.get("pages") or []
+                if [row.get("page_number") for row in page_rows] != list(range(1, len(page_rows) + 1)):
+                    multi_page_errors.append(canonical.get("document_id", canonical_path.parent.name))
+        except (OSError, KeyError, json.JSONDecodeError):
+            multi_page_errors.append(canonical_path.parent.name)
+    add(
+        "multi_page_render_and_mapping",
+        not multi_page_errors,
+        f"Invalid multi-page rendering/mapping: {multi_page_errors[:10]}",
+    )
+
     missing_or_corrupt = []
     hash_mismatches = []
     for manifest_path in sorted(docs_root.rglob("manifest.json")) if docs_root.exists() else []:
@@ -618,12 +699,58 @@ def validate_dataset_quality(
     upload_ok = not upload_errors
     add("clean_upload_archive", upload_ok, "; ".join(upload_errors) or "Only declared input files; bytes match Full Dataset.")
 
+    manifest_ok = False
+    manifest_detail = "Root manifest missing or malformed."
+    try:
+        package_manifest = json.loads(package_manifest_path.read_text(encoding="utf-8"))
+        manifest_documents = package_manifest.get("documents", [])
+        manifest_ids = [item.get("document_id") for item in manifest_documents]
+        manifest_inputs = {
+            item.get("path"): item.get("sha256")
+            for item in package_manifest.get("input_artifacts", [])
+        }
+        source_ids = set(document_ids)
+        relation_targets = [
+            item.get("relationship", {}).get("related_document_id")
+            for item in manifest_documents
+            if item.get("relationship", {}).get("related_document_id")
+        ]
+        safe_keys = {"schema_version", "dataset_id", "profile", "seed", "generator_version",
+                     "synthetic", "documents", "mixed_samples", "duplicates", "input_artifacts"}
+        leaked_keys = set(package_manifest) - safe_keys
+        manifest_ok = (
+            package_manifest.get("schema_version") == "1.0"
+            and len(manifest_ids) == len(set(manifest_ids))
+            and set(manifest_inputs) == set(expected_uploads) - {"manifest.json"}
+            and all(manifest_inputs[path] == expected_uploads[path] for path in manifest_inputs)
+            and all(target in source_ids for target in relation_targets)
+            and not leaked_keys
+            and not any("ground_truth" in str(key).lower() or "expected" in str(key).lower()
+                        for key in package_manifest)
+        )
+        manifest_detail = (
+            f"Upload manifest maps {len(manifest_ids)} logical documents and "
+            f"{len(manifest_inputs)} input artifacts; relationship targets resolve."
+            if manifest_ok else "Upload manifest coverage, relationship resolution, or leakage check failed."
+        )
+    except (OSError, AttributeError, TypeError, json.JSONDecodeError):
+        pass
+    add("upload_manifest_integrity_and_relationships", manifest_ok, manifest_detail)
+
     gt_docs_path = batch_dir / "ground_truth" / "documents.json"
     gt_fields_path = batch_dir / "ground_truth" / "fields.json"
     try:
         gt_docs = json.loads(gt_docs_path.read_text(encoding="utf-8"))
         gt_fields = json.loads(gt_fields_path.read_text(encoding="utf-8"))
-        gt_ok = isinstance(gt_docs, list) and isinstance(gt_fields, list) and len(gt_docs) >= len(canonical_paths)
+        gt_relationships = json.loads((batch_dir / "ground_truth" / "relationships.json").read_text(encoding="utf-8"))
+        gt_pages = json.loads((batch_dir / "ground_truth" / "pages.json").read_text(encoding="utf-8"))
+        gt_ok = (
+            isinstance(gt_docs, list)
+            and isinstance(gt_fields, list)
+            and isinstance(gt_relationships, list)
+            and isinstance(gt_pages, list)
+            and len(gt_docs) >= len(canonical_paths)
+        )
     except (OSError, json.JSONDecodeError):
         gt_ok = False
     add("ground_truth_catalogs", gt_ok, f"Document records and field-level labels: {len(gt_docs) if gt_ok else 0}.")
