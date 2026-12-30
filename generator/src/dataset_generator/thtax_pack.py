@@ -970,7 +970,7 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
     if upload_archive is None:
         upload_archive = pack_dir.parent / f"{pack_dir.name}-upload.zip"
     upload_errors = []
-    document_ids = _document_id_map(rows, seed=seed)
+    document_ids = _document_id_map(rows, seed=manifest.get("seed", 42))
     try:
         with zipfile.ZipFile(upload_archive) as archive:
             upload_names = archive.namelist()
