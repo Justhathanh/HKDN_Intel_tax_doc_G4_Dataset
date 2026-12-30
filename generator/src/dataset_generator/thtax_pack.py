@@ -563,7 +563,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
             "intentional_errors_json": json.dumps(differences, ensure_ascii=False, sort_keys=True),
             "direction": direction,
             "layout": layout,
-            **expected_values,
+            **{key: value for key, value in expected_values.items() if key in COLUMNS},
         })
 
     next_seed = iter(range(seed * 1000, seed * 1000 + 100_000))
@@ -644,6 +644,13 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
                 metadata = canonical.get("metadata", {})
                 selected_ground_truth = {
                     **canonical,
+                    "invoice_form": (
+                        metadata.get("form_number")
+                        or metadata.get("form_code")
+                        or metadata.get("display_form_code")
+                        or metadata.get("template_code")
+                        or ""
+                    ),
                     "invoice_series": (
                         metadata.get("series")
                         or metadata.get("serial")
@@ -657,7 +664,22 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
                         or metadata.get("notice_number")
                         or document.reference_code
                     ),
+                    "issue_date": document.issue_date,
+                    "seller_name": document.issuer_name,
                     "seller_tax_id": document.issuer_tax_code,
+                    "seller_address": document.issuer_address,
+                    "buyer_name": document.recipient_name,
+                    "buyer_tax_id": document.recipient_tax_code,
+                    "buyer_address": document.recipient_address,
+                    "currency": document.currency,
+                    "line_items_json": json.dumps(canonical.get("items", []), ensure_ascii=False, sort_keys=True),
+                    "vat_rates_json": json.dumps(
+                        metadata.get("vat_breakdown", metadata.get("tax_rate", [])),
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    ),
+                    "net_total": str(document.total_amount),
+                    "tax_total": str(metadata.get("vat_amount", metadata.get("withheld_tax", "0"))),
                     "gross_total": str(document.total_amount),
                 }
                 logical_id = f"{type_key}-selected-{direction}-{index + 1:03d}"
