@@ -152,7 +152,7 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
         assert {Path(path).name for path in invoice_paths} == {
             f"{invoice_id}.xml", f"{invoice_id}.pdf",
             f"{invoice_id}_scan.pdf", f"{invoice_id}.png",
-            f"{invoice_id}.jpg",
+            f"{invoice_id}.jpg", f"{invoice_id}-layout-b.pdf",
         }
         layout_b_path = f"inputs/{invoice_id}/{invoice_id}-layout-b.pdf"
         assert layout_b_path in expected_upload_paths
