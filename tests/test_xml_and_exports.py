@@ -148,20 +148,20 @@ def test_adjustment_scenario_links_original_and_signed_delta(tmp_path, monkeypat
     assert scenario_xml.find("Adjusted/SyntheticTaxDocument") is not None
     adjusted_total = scenario_xml.findtext("Adjusted/SyntheticTaxDocument/Totals/grand_total")
     assert adjusted_total == expected["final_total"]
-    assert any(doc_dir.glob("adjustment_invoice*_adjustment.pdf"))
-    assert any(doc_dir.glob("adjustment_invoice*_adjusted.pdf"))
-    assert any((doc_dir / "images").glob("adjustment_invoice*_adjustment_page-001.png"))
+    assert (doc_dir / f"{adjustment['folder_name']}.pdf").is_file()
+    assert (doc_dir / "adjusted_state.pdf").is_file()
+    assert any((doc_dir / "images").glob("adjustment_invoice*_page-001.png"))
     root_dir = batch_dir / original["relative_path"]
     root_manifest = json.loads((root_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert root_manifest["xml_artifact"].endswith("_root.xml")
+    assert root_manifest["xml_artifact"] == f"{original['folder_name']}.xml"
     assert root_manifest["document_id"] == original["document_id"]
     assert root_manifest["folder_name"] == original["folder_name"]
     assert doc_manifest["folder_name"] == adjustment["folder_name"]
     assert original["folder_name"].startswith("tax_invoice")
     assert adjustment["folder_name"].startswith("adjustment_invoice")
-    assert any(root_dir.glob("tax_invoice*_root.pdf"))
-    assert any(root_dir.glob("tax_invoice*_root.xml"))
-    assert any((root_dir / "images").glob("tax_invoice*_root_page-001.png"))
+    assert (root_dir / f"{original['folder_name']}.pdf").is_file()
+    assert (root_dir / f"{original['folder_name']}.xml").is_file()
+    assert any((root_dir / "images").glob("tax_invoice*_page-001.png"))
     assert (batch_dir / "dataset_index.json").is_file()
     assert archive.is_file()
     assert archive.with_name(archive.stem + "-upload.zip").is_file()
