@@ -386,7 +386,7 @@ def create_batch(
 
                 output_dir = _allocate_document_dir(documents_dir, type_key, filename_code)
                 write_bundle(invoice, output_dir)
-                short_base = _short_document_base(type_key, filename_code)
+                short_base = output_dir.name
                 _rename_pdf_artifacts(output_dir, short_base, "invoice.pdf")
                 add_xml_and_refresh_manifest(output_dir, f"{short_base}.xml")
                 if index == 0:
@@ -551,7 +551,7 @@ def create_batch(
                             )
                         original_dir = _allocate_document_dir(documents_dir, original_type, filename_code)
                         write_bundle(original, original_dir)
-                        root_base = _short_document_base(original_type, filename_code, "root")
+                        root_base = original_dir.name
                         _rename_pdf_artifacts(original_dir, root_base, "invoice.pdf")
                     else:
                         original_errors = validate_extended_document(original)
@@ -562,7 +562,7 @@ def create_batch(
                             )
                         original_dir = _allocate_document_dir(documents_dir, original_type, filename_code)
                         write_extended_bundle(original, original_dir, seed=original_seed)
-                        root_base = _short_document_base(original_type, filename_code, "root")
+                        root_base = original_dir.name
                         _rename_pdf_artifacts(original_dir, root_base, "document.pdf")
                     add_xml_and_refresh_manifest(original_dir, f"{root_base}.xml")
                     _record_folder_metadata(original_dir, filename_code)
@@ -591,7 +591,7 @@ def create_batch(
                 output_dir = _allocate_document_dir(documents_dir, type_key, filename_code)
                 write_extended_bundle(doc, output_dir, seed=current_seed)
                 if scenario_id:
-                    scenario_base = _short_document_base(type_key, filename_code)
+                    scenario_base = output_dir.name
                     if type_key == "adjustment_invoice":
                         adjustment_base = f"{scenario_base}_adjustment"
                         _rename_pdf_artifacts(output_dir, adjustment_base, "document.pdf")
@@ -623,7 +623,7 @@ def create_batch(
                         adjusted_snapshot=adjusted_snapshot_dict,
                     )
                 else:
-                    short_base = _short_document_base(type_key, filename_code)
+                    short_base = output_dir.name
                     _rename_pdf_artifacts(output_dir, short_base, "document.pdf")
                     add_xml_and_refresh_manifest(output_dir, f"{short_base}.xml")
                 _record_folder_metadata(output_dir, filename_code)
@@ -714,7 +714,7 @@ def create_batch(
                 negative_dir,
                 validation_errors=errors,
             )
-            negative_base = _short_document_base("vat_invoice", negative_code, case)
+            negative_base = negative_dir.name
             _rename_pdf_artifacts(negative_dir, negative_base, "invoice.pdf")
             add_xml_and_refresh_manifest(negative_dir, f"{negative_base}.xml")
             _record_folder_metadata(negative_dir, negative_code)
