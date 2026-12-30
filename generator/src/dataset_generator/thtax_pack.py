@@ -917,6 +917,8 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
         "xml_mapping_version": (
             "tct-hdon-v1"
             if set(xml_profiles.values()) <= {"tct-hdon-v1"}
+            else "synthetic-tax-document-v1"
+            if set(xml_profiles.values()) <= {"synthetic-tax-document-v1"}
             else "multi-profile-internal-v1"
         ),
         **(
