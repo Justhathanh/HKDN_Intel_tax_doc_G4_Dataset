@@ -1,15 +1,150 @@
 import argparse
+import json
 import shutil
 import sys
+import uuid
+from decimal import Decimal
 from pathlib import Path
-from .exporters import write_bundle, write_corrupted_bundle
+from .exporters import export_pdf, write_bundle, write_corrupted_bundle
 from .extended_docs import create_extended_document, write_extended_bundle
 from .factory import create_sample_invoice
 from .registry import DOCUMENT_TYPE_REGISTRY, get_document_type
 from .validation import validate_invoice
 from .extended_validation import validate_extended_document
-from .bundle_tools import add_xml_and_refresh_manifest
+from .bundle_tools import add_adjustment_scenario_xml, add_xml_and_refresh_manifest
+from .batch_generator import _build_adjusted_invoice_snapshot
+from .model import round_amount
 
+
+
+def _write_extended_cli_sample(
+    document_type: str,
+    seed: int,
+    batch_dir: Path,
+) -> None:
+    """Write a complete extended sample, linking adjustment/replacement to a real source."""
+    document = create_extended_document(document_type, seed=seed)
+    document_dir = batch_dir / document.document_id
+
+    if document_type not in {"adjustment_invoice", "replacement_invoice"}:
+        validation_errors = validate_extended_document(document)
+        if validation_errors:
+            raise SystemExit(
+                f"{document_type} validation failed: " + "; ".join(validation_errors)
+            )
+        write_extended_bundle(document, document_dir, seed=seed)
+        add_xml_and_refresh_manifest(document_dir, filename=f"{document_type}.xml")
+        return
+
+    source_seed = seed + 50_000_000
+    source_invoice = create_sample_invoice(source_seed, scenario="valid")
+    scenario_id = str(uuid.uuid5(
+        uuid.NAMESPACE_URL,
+        f"thtax-cli-scenario-{document_type}-{seed}",
+    ))
+    source_invoice.extra["scenario"] = {
+        "scenario_id": scenario_id,
+        "role": "original",
+        "related_document_type": document_type,
+        "related_document_id": document.document_id,
+    }
+
+    # Keep both documents' parties and all source references identical.
+    document.issuer_name = source_invoice.seller.name
+    document.issuer_tax_code = source_invoice.seller.tax_code
+    document.issuer_address = source_invoice.seller.address
+    document.recipient_name = source_invoice.buyer.name
+    document.recipient_tax_code = source_invoice.buyer.tax_code
+    document.recipient_address = source_invoice.buyer.address
+    document.metadata.update({
+        "scenario_id": scenario_id,
+        "role": "adjustment" if document_type == "adjustment_invoice" else "replacement",
+        "root_invoice_type": "vat_invoice",
+        "references_document_id": source_invoice.document_id,
+        "reference_series": source_invoice.series,
+        "reference_invoice_number": source_invoice.invoice_number,
+        "reference_issue_date": source_invoice.issue_date,
+    })
+
+    if document_type == "adjustment_invoice":
+        adjustment_subtotal = round_amount(source_invoice.grand_total * Decimal("0.05"))
+        vat_amount = round_amount(adjustment_subtotal * Decimal("0.08"))
+        direction = "decrease" if seed % 2 == 0 else "increase"
+        signed_delta = adjustment_subtotal + vat_amount
+        if direction == "decrease":
+            signed_delta = -signed_delta
+        document.title = "HÓA ĐƠN GTGT ĐIỀU CHỈNH"
+        document.metadata.update({
+            "reason": f"Điều chỉnh {direction} theo bộ dữ liệu giả lập {scenario_id}",
+            "adjustment_direction": direction,
+            "adjustment_delta_signed": signed_delta,
+            "subtotal": adjustment_subtotal,
+            "vat_amount": vat_amount,
+            "scenario_expected": {
+                "original_total": source_invoice.grand_total,
+                "adjustment_delta": signed_delta,
+                "final_total": source_invoice.grand_total + signed_delta,
+                "rule": "original_total_plus_signed_adjustment",
+            },
+        })
+        document.items = [{
+            "name": f"Khoản điều chỉnh {direction} theo {scenario_id}",
+            "unit": "Khoản",
+            "quantity": Decimal("1"),
+            "unit_price": adjustment_subtotal,
+            "amount": adjustment_subtotal,
+        }]
+        document.total_amount = adjustment_subtotal + vat_amount
+        adjusted_snapshot = _build_adjusted_invoice_snapshot(source_invoice, document)
+    else:
+        document.title = "HÓA ĐƠN GTGT THAY THẾ"
+        document.metadata.update({
+            "reason": (
+                f"Thay thế toàn bộ hóa đơn {source_invoice.series}-"
+                f"{source_invoice.invoice_number}; dữ liệu sai giả lập"
+            ),
+            "replacement_mode": "replace_entire_original",
+            "scenario_expected": {
+                "original_total": source_invoice.grand_total,
+                "replacement_total": document.total_amount,
+                "final_total": document.total_amount,
+                "rule": "replacement_supersedes_original_not_additive",
+            },
+        })
+        adjusted_snapshot = None
+
+    source_errors = validate_invoice(source_invoice)
+    if source_errors:
+        raise SystemExit("Source invoice validation failed: " + "; ".join(source_errors))
+    dependent_errors = validate_extended_document(document)
+    if dependent_errors:
+        raise SystemExit(
+            f"{document_type} validation failed: " + "; ".join(dependent_errors)
+        )
+
+    source_dir = batch_dir / source_invoice.document_id
+    write_bundle(source_invoice, source_dir)
+    add_xml_and_refresh_manifest(source_dir, filename="source_invoice.xml")
+
+    write_extended_bundle(document, document_dir, seed=seed)
+    if adjusted_snapshot is not None:
+        (document_dir / "adjusted_state.json").write_text(
+            json.dumps(adjusted_snapshot.to_dict(), ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        export_pdf(adjusted_snapshot, document_dir / "adjusted_state.pdf")
+
+    add_adjustment_scenario_xml(
+        batch_dir=batch_dir,
+        root_document_id=source_invoice.document_id,
+        adjusted_document_id=document.document_id,
+        scenario_id=scenario_id,
+        filename=f"{document_type}_scenario.xml",
+        scenario_type=document_type,
+        adjusted_snapshot=(
+            adjusted_snapshot.to_dict() if adjusted_snapshot is not None else None
+        ),
+    )
 
 def main():
     parser = argparse.ArgumentParser(description="Generate synthetic Vietnamese tax document dataset")
@@ -145,28 +280,14 @@ def main():
     for idx, ext_type in enumerate(ext_types):
         for i in range(args.count):
             ext_seed = args.seed + (idx + 1) * 100 + i
-            ext_doc = create_extended_document(ext_type, seed=ext_seed)
-
-            validation_errors = validate_extended_document(ext_doc)
-            if validation_errors:
-                raise SystemExit(
-                    f"{ext_type} validation failed: " + "; ".join(validation_errors)
-                )
-
-            document_dir = batch_dir / ext_doc.document_id
-            write_extended_bundle(
-                ext_doc,
-                document_dir,
+            _write_extended_cli_sample(
+                document_type=ext_type,
                 seed=ext_seed,
+                batch_dir=batch_dir,
             )
-            add_xml_and_refresh_manifest(
-                document_dir,
-                filename=f"{ext_type}.xml",
-            )
-
             print(
-                f"Generated EXTENDED ({ext_type}) "
-                f"{ext_doc.document_id} -> {batch_dir}"
+                f"Generated CORE ({ext_type}) "
+                f"seed={ext_seed} -> {batch_dir}"
             )
 
     if args.zip:
