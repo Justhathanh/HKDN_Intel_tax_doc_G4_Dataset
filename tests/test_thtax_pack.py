@@ -2,6 +2,7 @@ import csv
 import hashlib
 import json
 import zipfile
+from pathlib import Path
 import pymupdf
 import xml.etree.ElementTree as ET
 
@@ -104,13 +105,23 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
     upload = tmp_path / f"{out.name}-upload.zip"
     with zipfile.ZipFile(upload) as archive:
         names = set(archive.namelist())
-        assert names == {row["file"] for row in rows} | {"manifest.json"}
+        expected_upload_paths = {
+            f"inputs/{row['sample_id']}{Path(row['file']).suffix.lower()}"
+            for row in rows
+        }
+        assert names == expected_upload_paths | {"manifest.json"}
         upload_manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
         assert upload_manifest["dataset_id"] == out.name
         assert len(upload_manifest["samples"]) == len(rows)
-        assert "duplicate_of" in next(
-            item for item in upload_manifest["samples"] if item["file"] == duplicate["file"]
+        duplicate_sample = next(
+            item for item in upload_manifest["samples"]
+            if item["sample_id"] == duplicate["sample_id"]
         )
+        source_sample = next(
+            item for item in upload_manifest["samples"]
+            if item["input_path"] == f"inputs/{next(row['sample_id'] for row in rows if row['file'] == duplicate['duplicate_of'])}{Path(duplicate['duplicate_of']).suffix.lower()}"
+        )
+        assert duplicate_sample["duplicate_of_sample_id"] == source_sample["sample_id"]
         pair_group = next(
             item for item in upload_manifest["related_groups"]
             if item["scenario_id"] == "PAIR-001"
@@ -120,13 +131,15 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
         assert "validation_report.json" not in names
         assert not any(name.endswith("ground_truth.json") for name in names)
         assert not any(name.endswith("canonical.json") for name in names)
+        assert all(name.startswith("inputs/") or name == "manifest.json" for name in names)
+        assert not any("business-invalid" in name or "unsafe" in name for name in names)
         assert set(upload_manifest) == {
             "schema_version", "dataset_id", "profile", "profile_version",
             "generator_version", "synthetic", "input_contract", "samples",
             "related_groups",
         }
         for sample in upload_manifest["samples"]:
-            assert hashlib.sha256(archive.read(sample["file"])).hexdigest() == sample["sha256"]
+            assert hashlib.sha256(archive.read(sample["input_path"])).hexdigest() == sample["sha256"]
 
     full_archive = out.with_suffix(".zip")
     with zipfile.ZipFile(full_archive) as archive:
