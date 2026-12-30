@@ -177,7 +177,7 @@ def _allocate_document_dir(
 
 
 def _folder_filename_code(document_dir: Path) -> str:
-    match = re.search(r"(\\d{3})(?:_[a-z][a-z0-9_-]*)?$", document_dir.name)
+    match = re.search(r"(\d{3})(?:_[a-z][a-z0-9_-]*)?$", document_dir.name)
     if not match:
         raise ValueError(f"Document folder does not follow the three-digit naming contract: {document_dir.name}")
     return match.group(1)
@@ -597,7 +597,7 @@ def create_batch(
                         "related_document_id": doc.document_id,
                         "series": original_series,
                         "invoice_number": original_invoice_number,
-                        "filename_code": _folder_filename_code(output_dir),
+                        "filename_code": _folder_filename_code(original_dir),
                         "folder_name": original_dir.name,
                         "relative_path": original_dir.relative_to(batch_dir).as_posix(),
                     }
