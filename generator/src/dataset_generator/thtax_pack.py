@@ -641,6 +641,25 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
                     document.issuer_tax_code = company["tax_code"]
                     document.issuer_address = company.get("address", "")
                 canonical = document.to_dict()
+                metadata = canonical.get("metadata", {})
+                selected_ground_truth = {
+                    **canonical,
+                    "invoice_series": (
+                        metadata.get("series")
+                        or metadata.get("serial")
+                        or metadata.get("form_symbol")
+                        or document.reference_code
+                    ),
+                    "invoice_number": (
+                        metadata.get("invoice_number")
+                        or metadata.get("receipt_number")
+                        or metadata.get("certificate_number")
+                        or metadata.get("notice_number")
+                        or document.reference_code
+                    ),
+                    "seller_tax_id": document.issuer_tax_code,
+                    "gross_total": str(document.total_amount),
+                }
                 logical_id = f"{type_key}-selected-{direction}-{index + 1:03d}"
                 pdf_rel = f"documents/{logical_id}/{logical_id}.pdf"
                 png_rel = f"documents/{logical_id}/{logical_id}.png"
@@ -661,7 +680,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
                         "extract",
                         direction=direction,
                         layout=layout,
-                        ground_truth=canonical,
+                        ground_truth=selected_ground_truth,
                         expected_document_type_override=type_key,
                     )
 
