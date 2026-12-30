@@ -30,7 +30,7 @@ def main():
 
     if len(sys.argv) == 1:
         print("=== THTAX - TRÌNH SINH DỮ LIỆU CHỨNG TỪ GIẢ LẬP ===")
-        raw_type = input("1. Loại chứng từ ('vat_invoice' hoặc 'all' cho đủ 9 loại) [mặc định: vat_invoice]: ").strip()
+        raw_type = input("1. Loại chứng từ ('vat_invoice' hoặc 'all' cho tất cả loại Supported) [mặc định: vat_invoice]: ").strip()
         if raw_type:
             args.document_type = raw_type
 
