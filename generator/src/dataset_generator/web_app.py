@@ -281,7 +281,7 @@ def render_generate_tab(active: list[dict]) -> None:
             step=1,
         )
 
-    with col3:
+    with col2:
         include_negative = st.checkbox(
             "Tạo thêm bộ dữ liệu lỗi",
             value=True,
