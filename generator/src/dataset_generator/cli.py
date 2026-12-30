@@ -15,6 +15,7 @@ from .extended_validation import validate_extended_document
 from .bundle_tools import add_adjustment_scenario_xml, add_xml_and_refresh_manifest
 from .batch_generator import _build_adjusted_invoice_snapshot
 from .model import round_amount
+from .thtax_pack import build_pack
 
 
 
@@ -170,7 +171,32 @@ def main():
     parser.add_argument("--allow-unverified", action="store_true", help="Cho phép sinh chứng từ mở rộng chưa xác minh schema")
     parser.add_argument("--zip", action="store_true", help="Đóng gói thư mục kết quả thành file .zip sau khi sinh xong")
     parser.add_argument("--name", type=str, default=None, help="Tên thư mục và file zip xuất ra")
+    parser.add_argument("--thtax-acceptance", action="store_true", help="Sinh THTAX Acceptance pack giống tab Streamlit THTAX Acceptance")
+    parser.add_argument("--company-id", default="company-a", help="Mã công ty cho THTAX Acceptance")
+    parser.add_argument("--company-name", default="Công ty giả lập THTAX", help="Tên pháp lý công ty")
+    parser.add_argument("--company-tax-code", default="9911112222", help="Mã số thuế công ty giả lập")
+    parser.add_argument("--company-address", default="Địa chỉ giả lập", help="Địa chỉ công ty giả lập")
     args = parser.parse_args()
+
+    if args.thtax_acceptance:
+        company = {
+            "id": args.company_id,
+            "name": args.company_name,
+            "legal_name": args.company_name,
+            "tax_code": args.company_tax_code,
+            "address": args.company_address,
+        }
+        output_root = args.output
+        output_root.mkdir(parents=True, exist_ok=True)
+        out = build_pack(company, output_root, count=max(2, args.count), seed=args.seed)
+        upload_archive = out.parent / f"{out.name}-upload.zip"
+        full_archive = out.with_suffix(".zip")
+        report = json.loads((out / "validation_report.json").read_text(encoding="utf-8"))
+        print(f"THTAX Acceptance dataset -> {out}")
+        print(f"Upload ZIP -> {upload_archive}")
+        print(f"Full Dataset ZIP -> {full_archive}")
+        print(f"Validation -> {report.get('status')} ({report.get('checks_passed')} passed / {report.get('checks_failed')} failed)")
+        return
 
     if len(sys.argv) == 1:
         print("=== THTAX - TRÌNH SINH DỮ LIỆU CHỨNG TỪ GIẢ LẬP ===")
