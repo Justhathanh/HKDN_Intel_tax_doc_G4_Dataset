@@ -120,3 +120,59 @@ def test_upload_manifest_preserves_adjustment_original_relationship(tmp_path, mo
     assert set(original["artifacts"]).issubset(names)
     assert set(adjustment["artifacts"]).issubset(names)
     assert "manifest.json" in names
+
+
+def test_mixed_dataset_has_unique_components_and_page_level_ground_truth(tmp_path, monkeypatch):
+    monkeypatch.setattr(batch_generator, "OUTPUT_ROOT", tmp_path)
+
+    full_archive = batch_generator.create_batch(
+        company=COMPANY,
+        document_types=["vat_invoice", "sales_invoice", "fee_receipt"],
+        direction="outgoing",
+        count_per_type=1,
+        seed=20261232,
+        include_negative=False,
+        allow_unverified=True,
+        counts_by_type={
+            "vat_invoice": 1,
+            "sales_invoice": 1,
+            "fee_receipt": 1,
+        },
+    )
+    batch_dir = full_archive.with_suffix("")
+    mixed_dirs = list((batch_dir / "mixed").glob("mixed*"))
+    assert len(mixed_dirs) == 1
+
+    mixed_manifest = json.loads(
+        (mixed_dirs[0] / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert len(mixed_manifest["components"]) == 3
+    assert len({item["document_id"] for item in mixed_manifest["components"]}) == 3
+    assert mixed_manifest["components"][0]["page_start"] == 1
+    assert mixed_manifest["components"][-1]["page_end"] == mixed_manifest["page_count"]
+
+    gt_root = batch_dir / "ground_truth"
+    mixed_ground_truth = json.loads((gt_root / "mixed_documents.json").read_text(encoding="utf-8"))
+    field_rows = json.loads((gt_root / "fields.json").read_text(encoding="utf-8"))
+    component_ids = {item["document_id"] for item in mixed_manifest["components"]}
+    assert component_ids.issubset({item["document_id"] for item in mixed_ground_truth})
+    assert component_ids.issubset({item["document_id"] for item in field_rows})
+
+    report = json.loads((batch_dir / "quality_report.json").read_text(encoding="utf-8"))
+    assert report["status"] == "passed"
+    status = {item["check"]: item["status"] for item in report["checks"]}
+    assert status["unique_business_content"] == "passed"
+    assert status["mixed_component_identity_and_pages"] == "passed"
+    assert status["upload_manifest_integrity_and_relationships"] == "passed"
+
+    package_manifest = json.loads((batch_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert len(package_manifest["mixed_samples"]) == 1
+    assert len(package_manifest["mixed_samples"][0]["components"]) == 3
+
+    upload_archive = batch_dir.with_name(f"{batch_dir.name}-upload.zip")
+    with zipfile.ZipFile(upload_archive) as upload:
+        upload_names = set(upload.namelist())
+        mixed_pdf = package_manifest["mixed_samples"][0]["path"]
+        assert mixed_pdf in upload_names
+        assert "manifest.json" in upload_names
+        assert not any("ground_truth" in name for name in upload_names)
