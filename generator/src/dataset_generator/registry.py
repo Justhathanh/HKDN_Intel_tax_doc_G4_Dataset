@@ -163,7 +163,7 @@ DOCUMENT_TYPE_REGISTRY: dict[str, DocumentTypeSpec] = {
         in_mvp=True,
         legal_profile_id="ND347-2025-MODEL-02-C1-02-NS",
         legal_profile_status="official-form-profile-documented",
-        required_fields=("form_code", "form_symbol", "taxpayer_name", "taxpayer_tax_code", "taxpayer_address", "payment_date", "authorized_payer_name", "treasury_name", "receiving_agency", "payment_method", "currency", "payment_lines", "amount", "amount_in_words"),
+        required_fields=("form_code", "form_symbol", "taxpayer_name", "taxpayer_tax_code", "taxpayer_address", "payment_date", "authorized_payer_name", "treasury_name", "receiving_agency", "payment_method", "currency", "payment_lines", "treasury_account", "amount", "amount_in_words"),
         optional_fields=("beneficiary_account", "bank_name", "reference_code", "authorized_payer_address", "treasury_account"),
         conditional_fields=("decision_number", "payment_order_number"),
         model_field_map=(
@@ -199,7 +199,7 @@ DOCUMENT_TYPE_REGISTRY: dict[str, DocumentTypeSpec] = {
         in_mvp=True,
         legal_profile_id="GDT-01-NVT-2026-11",
         legal_profile_status="current-notice-profile-documented",
-        required_fields=("notice_code", "notice_number", "notice_date", "issuing_tax_authority", "taxpayer_name", "taxpayer_tax_code", "tax_obligations", "total_due", "deadline_date"),
+        required_fields=("notice_code", "notice_number", "notice_date", "issuing_tax_authority", "taxpayer_name", "taxpayer_tax_code", "tax_obligations", "total_due", "deadline_date", "content"),
         optional_fields=("taxpayer_address", "contact", "reference_code"),
         conditional_fields=("overpaid_amount", "penalty_amount", "late_payment_amount"),
         model_field_map=(
@@ -212,6 +212,7 @@ DOCUMENT_TYPE_REGISTRY: dict[str, DocumentTypeSpec] = {
             ("tax_obligations", ("metadata.tax_obligations",)),
             ("total_due", ("total_amount",)),
             ("deadline_date", ("metadata.deadline_date",)),
+            ("content", ("metadata.content",)),
             ("taxpayer_address", ("recipient_address",)),
             ("contact", ("metadata.contact",)),
             ("reference_code", ("reference_code",)),
