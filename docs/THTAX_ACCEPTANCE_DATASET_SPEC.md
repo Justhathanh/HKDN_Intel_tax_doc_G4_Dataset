@@ -38,7 +38,7 @@ For every selected non-VAT Core type, create each logical document from one cano
 - `<document-id>.png`
 - `<document-id>.xml`
 
-The three artifacts must share the same document ID, canonical values and Ground Truth. Generate both incoming and outgoing examples against the selected company's tax identity. VAT Invoice remains the fixed acceptance baseline and already includes PDF, PNG, XML plus its scan/layout variants.
+The three artifacts must share the same document ID, canonical values and Ground Truth. Generate both incoming and outgoing examples against the selected company's tax identity. VAT Invoice is generated only when selected; it includes PDF, PNG, XML plus its scan/layout variants and VAT-specific acceptance cases.
 
 For extended profiles, XML is an internal synthetic interchange representation with `schema_verified=false`. It is not an official tax XML schema and must not be represented as guaranteed parser-compatible with the current THTAX XML mapping.
 
