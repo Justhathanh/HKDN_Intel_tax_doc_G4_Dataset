@@ -231,6 +231,12 @@ def _document_id_for_row(row: dict) -> str:
     return f"{rel.parent.name}-{rel.stem}"
 
 
+def _artifact_filename(row: dict, document_id: str) -> str:
+    suffix = Path(row["file"]).suffix.lower()
+    stem = f"{document_id}_scan" if row.get("case") == "pdf_scan" else document_id
+    return f"{stem}{suffix}"
+
+
 def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[str, str],
                                 hashes: dict[str, str], report: dict) -> None:
     """Write the published Full Dataset ZIP with document-centric paths and separate GT catalogs."""
@@ -272,10 +278,7 @@ def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[
                 )
                 artifact_paths[row["file"]] = rel
             else:
-                archive_stem = doc_id
-                if row.get("case") == "pdf_scan":
-                    archive_stem = f"{doc_id}_scan"
-                rel = f"documents/{doc_id}/{archive_stem}{suffix}"
+                rel = f"documents/{doc_id}/{_artifact_filename(row, doc_id)}"
                 target = root / rel
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(out / "files" / row["file"], target)
@@ -676,7 +679,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
     sample_id_by_source = {row["file"]: row["sample_id"] for row in rows}
     document_id_by_source = {row["file"]: _document_id_for_row(row) for row in rows}
     upload_path_by_source = {
-        row["file"]: f"inputs/{document_id_by_source[row['file']]}/{Path(row['file']).name}"
+        row["file"]: f"inputs/{document_id_by_source[row['file']]}/{_artifact_filename(row, document_id_by_source[row['file']])}"
         for row in rows
     }
     upload_manifest = {
@@ -872,7 +875,7 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
         with zipfile.ZipFile(upload_archive) as archive:
             upload_names = archive.namelist()
             expected_upload_paths = {
-                f"inputs/{document_ids[row['file']]}/{Path(row['file']).name}": row["file"]
+                f"inputs/{document_ids[row['file']]}/{_artifact_filename(row, document_ids[row['file']])}": row["file"]
                 for row in rows
             }
             expected_names = set(expected_upload_paths) | {"manifest.json"}
