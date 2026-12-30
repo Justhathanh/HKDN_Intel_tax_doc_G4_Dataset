@@ -152,7 +152,7 @@ def test_g4t83_cli_validation_and_zip_output(tmp_path: Path):
     )
     assert res_core.returncode == 0, res_core.stderr
     sales_dir = tmp_path / "sales-invoice-core"
-    assert (sales_dir / "sales-invoice-core.zip").is_file()
+    assert (tmp_path / "sales-invoice-core.zip").is_file()
     sales_bundle = next(sales_dir.iterdir())
     assert (sales_bundle / "canonical.json").is_file()
     assert (sales_bundle / "ground_truth.json").is_file()
@@ -181,7 +181,7 @@ def test_g4t83_cli_validation_and_zip_output(tmp_path: Path):
     )
     assert res_ok.returncode == 0, res_ok.stderr
     vat_dir = tmp_path / "vat-invoice-core"
-    assert (vat_dir / "vat-invoice-core.zip").is_file()
+    assert (tmp_path / "vat-invoice-core.zip").is_file()
     assert any(vat_dir.glob("*/canonical.json"))
 
 
