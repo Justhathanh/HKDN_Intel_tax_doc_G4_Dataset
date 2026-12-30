@@ -524,13 +524,14 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
         scenario_id="PAIR-001",
     )
 
-    shutil.copy(files / "xml/incoming-001.xml", path_of("duplicate/same-bytes.xml"))
+    source_invoice_xml = "documents/vat-incoming-001/vat-incoming-001.xml"
+    shutil.copy(files / source_invoice_xml, path_of("duplicate/same-bytes.xml"))
     record(
         "duplicate/same-bytes.xml",
         "duplicate",
         "duplicate",
         inv=invoice_for(company, "incoming", seed * 1000),
-        duplicate_of="xml/incoming-001.xml",
+        duplicate_of=source_invoice_xml,
         scenario_id="DUPLICATE-001",
         available_fields=XML_EXTRACTABLE_FIELDS,
     )
@@ -563,7 +564,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
         text_pdf(path_of(rel), ["THỰC ĐƠN TIỆC CUỐI NĂM" if i % 2 else "BIÊN BẢN HỌP NỘI BỘ", f"Bản số {i + 1}"])
         record(rel, "unknown", "needs_review")
         rel = f"mixed/{i + 1:03d}.pdf"
-        with pymupdf.open(files / "pdf/A-incoming-001.pdf") as merged, \
+        with pymupdf.open(files / "documents/vat-incoming-001/vat-incoming-001.pdf") as merged, \
                 pymupdf.open(files / f"receipt/A-{i % count + 1:03d}.pdf") as second:
             merged.insert_pdf(second)
             merged.set_metadata({"subject": f"mixed-{i}"})
