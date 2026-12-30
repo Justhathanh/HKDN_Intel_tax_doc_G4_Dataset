@@ -411,6 +411,42 @@ def write_ground_truth_catalogs(batch_dir: Path, mixed_manifest: dict[str, Any] 
             }
             for item in mixed_manifest.get("components", [])
         ]
+        for item in mixed_documents:
+            mixed_gt_path = root / "mixed_documents" / f"{item['document_id']}.json"
+            if not mixed_gt_path.is_file():
+                continue
+            try:
+                mixed_gt_record = json.loads(mixed_gt_path.read_text(encoding="utf-8"))
+                mixed_gt = mixed_gt_record.get("ground_truth") or {}
+            except (OSError, json.JSONDecodeError):
+                continue
+            classifications.append({
+                "document_id": item["document_id"],
+                "expected_document_type": item["document_type"],
+                "document_label": mixed_gt.get("document_label"),
+                "sample_id": item["sample_id"],
+                "page_start": item["page_start"],
+                "page_end": item["page_end"],
+            })
+            for field_name, expected in (mixed_gt.get("fields") or {}).items():
+                fields.append({
+                    "document_id": item["document_id"],
+                    "field": field_name,
+                    "expected": expected,
+                    "sample_id": item["sample_id"],
+                    "page_start": item["page_start"],
+                    "page_end": item["page_end"],
+                })
+            relation = mixed_gt.get("relationships") or {}
+            if relation:
+                relationships.append({"document_id": item["document_id"], **relation})
+            validations.append({
+                "document_id": item["document_id"],
+                "expected_errors": mixed_gt.get("expected_validation_errors", []),
+                "expected_error_code": mixed_gt.get("expected_error_code"),
+                "document_label": mixed_gt.get("document_label"),
+                "sample_id": item["sample_id"],
+            })
     _write_json(root / "documents.json", documents + mixed_documents)
     _write_json(root / "fields.json", fields)
     _write_json(root / "classification.json", classifications)
