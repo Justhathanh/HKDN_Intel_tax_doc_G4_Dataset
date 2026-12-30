@@ -592,18 +592,38 @@ def render_thtax_tab(active: list[dict]) -> None:
     )
     company = labels[selected_label]
 
+    st.subheader("1. Chọn loại chứng từ")
+    available_types = [
+        key for key, spec in DOCUMENT_TYPE_REGISTRY.items()
+        if spec.status == "supported"
+    ]
+    selected_types = st.multiselect(
+        "Loại chứng từ cần tạo",
+        options=available_types,
+        default=["vat_invoice"] if "vat_invoice" in available_types else [],
+        format_func=lambda key: DOCUMENT_TYPE_REGISTRY[key].display_name,
+        key="thtax_pack_types",
+        help="Chọn rõ các loại chứng từ Core muốn bổ sung vào bộ kiểm thử.",
+    )
     count = st.number_input(
-        "Số mẫu mỗi nhóm", min_value=2, max_value=200,
-        value=5, step=1, key="thtax_pack_count"
+        "Số chứng từ mỗi loại / mỗi chiều", min_value=1, max_value=200,
+        value=2, step=1, key="thtax_pack_count"
     )
     seed = st.number_input(
         "Seed", min_value=1, max_value=1_000_000,
         value=42, step=1, key="thtax_pack_seed"
     )
 
+    selected_extended = [key for key in selected_types if key != "vat_invoice"]
+    selected_file_count = len(selected_extended) * int(count) * 2 * 3
     st.caption(
-        f"Khoảng {int(count) * 13 + 51} file. "
+        f"VAT acceptance baseline + {len(selected_extended)} loại Core được chọn "
+        f"({selected_file_count} file PDF/PNG/XML bổ sung). "
         f"MST trên THTax phải trùng: {company['tax_code']}"
+    )
+    st.warning(
+        "VAT Invoice vẫn được giữ làm baseline acceptance. Các loại khác chỉ được tạo "
+        "khi bạn chọn rõ ở danh sách trên; mỗi chứng từ có PDF, PNG và XML nội bộ."
     )
     st.warning(
         "Dữ liệu là giả lập. Tạo lại cùng công ty, seed và số mẫu "
@@ -615,6 +635,7 @@ def render_thtax_tab(active: list[dict]) -> None:
         type="primary",
         use_container_width=True,
         key="generate_thtax_pack",
+        disabled=not selected_types,
     ):
         try:
             with st.spinner("Đang tạo bộ kiểm thử THTax..."):
@@ -623,6 +644,7 @@ def render_thtax_tab(active: list[dict]) -> None:
                     OUTPUT_ROOT / company["id"] / "thtax-packs",
                     int(count),
                     int(seed),
+                    selected_types=selected_types,
                 )
 
             st.session_state["thtax_pack_path"] = str(out)
