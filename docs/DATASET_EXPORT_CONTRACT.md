@@ -42,7 +42,7 @@ dataset/
 
 1. The ZIP contains one `dataset/` root directory. No additional wrapper directory is allowed.
 2. Every logical document has its own folder directly under `dataset/documents/`.
-3. Folder and artifact stems use the same type prefix and three-digit lookup code. A collision suffix such as `__2` may be appended to the folder and all corresponding artifact stems.
+3. Every invoice/document folder uses a semantic type prefix followed by exactly three random-looking digits generated deterministically from the dataset seed. The code is unique within its type in one dataset; no `__2`, `-2`, or other collision suffix is permitted. Examples: `tax_invoice467/`, `sales_invoice119/`, `adjustment_invoice284/`, `replacement_invoice468/`, `pit_withholding324/`, `fee_receipt555/`, `state_budget_payment065/`, `tax_notice996/`. Re-running with the same seed reproduces the same IDs; a different seed produces a different allocation.
 4. PDF, scan PDF, JPG, PNG and XML representations of one document stay together in that document folder. Omit formats that were not generated; do not create empty placeholders.
 5. Page images are stored directly in the document folder. The first page uses the base stem; additional pages use `_page_NN`.
 6. Adjustment and replacement folders contain a `relationship.json` that resolves the source document ID and scenario relationship.
@@ -93,7 +93,7 @@ inputs/
 manifest.json
 ```
 
-All generated representations of the same logical document must be grouped in the same folder. The folder name is the stable document ID; artifact stems use that same ID (with `_scan` only for scan PDFs). Alternative layouts that cannot share the same extension are separate document IDs, not colliding files. Related and duplicate documents retain explicit relationships in the sanitized manifest. Never flatten the archive into `SAMPLE-xxxxx.ext` files.
+All generated representations of the same logical document must be grouped in the same folder. The folder name is the stable document ID; artifact stems use that same ID (`<id>.pdf`, `<id>-layout-b.pdf`, `<id>_scan.pdf`, `<id>.jpg`, `<id>.png`, `<id>.xml`). The only permitted filename suffixes are `-layout-b`, `_scan`, and `_page_NN` for additional page images. Alternative layouts that cannot share the same extension remain in the same logical document folder as named variants, not separate document IDs. Related and duplicate documents retain explicit relationships in the sanitized manifest. Never flatten the archive into `SAMPLE-xxxxx.ext` files.
 
 Upload ZIP excludes canonical JSON, Ground Truth, answer labels, validation reports, per-document manifests, and generated derivatives that are not intended as system inputs. Its manifest contains stable IDs, grouped input paths, byte sizes, SHA-256 hashes and relationship references only; it must not expose expected field values, classification labels or validation outcomes.
 
