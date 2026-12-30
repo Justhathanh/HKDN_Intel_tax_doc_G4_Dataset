@@ -86,3 +86,6 @@ def test_short_document_names_use_semantic_type_and_three_digits():
     }
     for document_type, folder_name in expected.items():
         assert batch_generator._short_document_base(document_type, 67) == folder_name
+    assert batch_generator._short_document_base(
+        "vat_invoice", 67, role="invalid_tax_code"
+    ) == "tax_invoice067"
