@@ -659,7 +659,6 @@ def write_extended_bundle(doc: ExtendedDocument, out_dir: Path, seed: int = 42, 
                 "scenario_expected",
                 "adjustment_direction",
                 "adjustment_delta_signed",
-                "scenario_id",
             )
             if key in document_data["metadata"]
         },
