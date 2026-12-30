@@ -141,8 +141,8 @@ def _short_document_base(document_type: str, code: str | int, role: str | None =
     }
     prefix = prefixes.get(document_type, document_type)
     formatted_code = f"{int(code):03d}"
-    suffix = f"_{role}" if role else ""
-    return f"{prefix}{formatted_code}{suffix}"
+    # Scenario labels belong in metadata, never in the canonical folder/file stem.
+    return f"{prefix}{formatted_code}"
 
     
 def _allocate_document_dir(
@@ -614,19 +614,13 @@ def create_batch(
                 if scenario_id:
                     scenario_base = output_dir.name
                     if type_key == "adjustment_invoice":
-                        adjustment_base = f"{scenario_base}_adjustment"
-                        _rename_pdf_artifacts(output_dir, adjustment_base, "document.pdf")
-                        adjusted_base = f"{scenario_base}_adjusted"
-                        adjusted_pdf = output_dir / f"{adjusted_base}.pdf"
+                        _rename_pdf_artifacts(output_dir, scenario_base, "document.pdf")
                         if isinstance(adjusted_invoice_snapshot, CanonicalInvoice):
-                            export_pdf(adjusted_invoice_snapshot, adjusted_pdf)
                             adjusted_snapshot_dict = adjusted_invoice_snapshot.to_dict()
                         else:
-                            render_extended_pdf(adjusted_invoice_snapshot, adjusted_pdf)
                             adjusted_snapshot_dict = adjusted_invoice_snapshot.to_dict()
                     else:
-                        adjusted_base = f"{scenario_base}_replacement"
-                        _rename_pdf_artifacts(output_dir, adjusted_base, "document.pdf")
+                        _rename_pdf_artifacts(output_dir, scenario_base, "document.pdf")
                         adjusted_snapshot_dict = None
 
                     if adjusted_snapshot_dict is not None:
