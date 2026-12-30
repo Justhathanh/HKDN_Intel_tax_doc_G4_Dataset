@@ -5,6 +5,7 @@ from decimal import Decimal
 from pathlib import Path
 import pymupdf
 import pytest
+import xml.etree.ElementTree as ET
 
 from dataset_generator.exporters import write_bundle, write_corrupted_bundle
 from dataset_generator.factory import create_sample_invoice, mutate_invoice
@@ -184,6 +185,60 @@ def test_g4t83_cli_validation_and_zip_output(tmp_path: Path):
     assert (tmp_path / "vat-invoice-core.zip").is_file()
     assert any(vat_dir.glob("*/canonical.json"))
 
+
+
+@pytest.mark.parametrize("document_type", ["adjustment_invoice", "replacement_invoice"])
+def test_cli_scenario_types_generate_real_source_and_relationship_xml(tmp_path: Path, document_type: str):
+    from dataset_generator.cli import _write_extended_cli_sample
+
+    batch_dir = tmp_path / document_type
+    batch_dir.mkdir()
+    _write_extended_cli_sample(document_type, seed=20261230, batch_dir=batch_dir)
+
+    bundles = []
+    for canonical_path in batch_dir.rglob("canonical.json"):
+        canonical = json.loads(canonical_path.read_text(encoding="utf-8"))
+        bundles.append((canonical, canonical_path.parent))
+
+    source = next(
+        (canonical, folder) for canonical, folder in bundles
+        if canonical["document_type"] == "vat_invoice"
+    )
+    dependent = next(
+        (canonical, folder) for canonical, folder in bundles
+        if canonical["document_type"] == document_type
+    )
+    source_canonical, source_dir = source
+    dependent_canonical, dependent_dir = dependent
+    metadata = dependent_canonical["metadata"]
+
+    assert metadata["references_document_id"] == source_canonical["document_id"]
+    assert metadata["reference_series"] == source_canonical["series"]
+    assert metadata["reference_invoice_number"] == source_canonical["invoice_number"]
+    assert metadata["reference_issue_date"] == source_canonical["issue_date"]
+    assert metadata["reference_issue_date"] < dependent_canonical["issue_date"]
+
+    dependent_manifest = json.loads(
+        (dependent_dir / "manifest.json").read_text(encoding="utf-8")
+    )
+    scenario_xml = ET.parse(
+        dependent_dir / dependent_manifest["xml_artifact"]
+    ).getroot()
+    assert scenario_xml.tag == "SyntheticAdjustmentScenario"
+    assert scenario_xml.findtext("ScenarioId") == metadata["scenario_id"]
+    assert scenario_xml.findtext("ScenarioType") == document_type
+    assert scenario_xml.find("Root/SyntheticTaxDocument/DocumentId").text == source_canonical["document_id"]
+    assert scenario_xml.find("Adjusted/SyntheticTaxDocument/DocumentId").text == dependent_canonical["document_id"]
+    assert (source_dir / "canonical.json").is_file()
+    assert (source_dir / "source_invoice.xml").is_file()
+
+    if document_type == "adjustment_invoice":
+        assert (dependent_dir / "adjusted_state.json").is_file()
+        assert (dependent_dir / "adjusted_state.pdf").is_file()
+    else:
+        expected = metadata["scenario_expected"]
+        assert expected["final_total"] == expected["replacement_total"]
+        assert expected["rule"] == "replacement_supersedes_original_not_additive"
 
 def test_g4t84_pdf_watermark_and_text_layer(tmp_path: Path):
     inv = create_sample_invoice(seed=42, scenario="valid")
