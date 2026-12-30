@@ -233,7 +233,7 @@ def test_same_seed_reproduces_expected_values(tmp_path):
 
 
 
-def test_selected_core_types_export_pdf_png_xml_for_each_document(tmp_path):
+def test_selected_core_types_export_pdf_png_jpg_xml_for_each_document(tmp_path):
     selected = [
         "sales_invoice", "adjustment_invoice", "replacement_invoice",
         "pit_withholding", "fee_receipt", "state_budget_payment", "tax_notice",
@@ -281,8 +281,8 @@ def test_selected_core_types_export_pdf_png_xml_for_each_document(tmp_path):
         assert pdf_path.stat().st_size > 0
         assert png_path.stat().st_size > 0
         assert jpg_path.stat().st_size > 0
-        assert png_path.read_bytes()[:8] == b"\\x89PNG\\r\\n\\x1a\\n"
-        assert jpg_path.read_bytes()[:2] == b"\\xff\\xd8"
+        assert png_path.read_bytes()[:8] == bytes.fromhex("89504e470d0a1a0a")
+        assert jpg_path.read_bytes()[:2] == bytes.fromhex("ffd8")
         assert ET.parse(xml_path).getroot().tag == "SyntheticTaxDocument"
 
     with zipfile.ZipFile(out.with_suffix(".zip")) as archive:
