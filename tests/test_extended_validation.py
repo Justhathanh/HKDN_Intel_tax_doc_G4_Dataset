@@ -238,7 +238,7 @@ def test_core_bundle_pdf_xml_ground_truth_and_manifest_are_consistent(doc_type, 
 
     with pymupdf.open(out_dir / "document.pdf") as pdf:
         pdf_text = "\n".join(page.get_text() for page in pdf)
-    assert "DỮ LIỆU TỔNG HỢP - KHÔNG PHẢI CHỨNG TỪ ĐÃ PHÁT HÀNH" in pdf_text
+    assert "DỮ LIỆU GIẢ LẬP - KHÔNG CÓ GIÁ TRỊ PHÁP LÝ" in pdf_text
     assert "CHỮ KÝ SỐ / MÃ XÁC THỰC: KHÔNG ĐƯỢC TẠO" in pdf_text
 
     xml_root = ET.parse(xml_path).getroot()
