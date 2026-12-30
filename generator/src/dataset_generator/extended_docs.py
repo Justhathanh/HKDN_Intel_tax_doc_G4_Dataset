@@ -630,9 +630,13 @@ def write_extended_bundle(doc: ExtendedDocument, out_dir: Path, seed: int = 42, 
                 "references_document_id",
                 "reference_invoice_number",
                 "reference_series",
+                "reference_issue_date",
+                "root_invoice_type",
+                "replacement_mode",
                 "scenario_expected",
                 "adjustment_direction",
                 "adjustment_delta_signed",
+                "scenario_id",
             )
             if key in document_data["metadata"]
         },
@@ -680,6 +684,7 @@ def write_extended_bundle(doc: ExtendedDocument, out_dir: Path, seed: int = 42, 
         "seed": seed,
         "artifacts": artifacts,
         "validation_status": "core_synthetic_passed",
+        "validation_level": "field_and_domain_contract",
         "validation_errors": [],
     }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
