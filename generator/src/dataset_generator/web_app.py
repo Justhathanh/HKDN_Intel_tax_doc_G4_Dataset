@@ -617,7 +617,7 @@ def render_thtax_tab(active: list[dict]) -> None:
     selected_extended = [key for key in selected_types if key != "vat_invoice"]
     selected_file_count = len(selected_extended) * int(count) * 2 * 3
     if "vat_invoice" in selected_types:
-        selected_file_count += int(count) * 2 * 5
+        selected_file_count += int(count) * 2 * 6
     st.caption(
         f"Đã chọn {len(selected_types)} loại · dự kiến {len(selected_types) * int(count) * 2} "
         f"chứng từ chính và khoảng {selected_file_count} file đầu vào. "
