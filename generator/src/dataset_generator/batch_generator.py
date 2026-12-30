@@ -116,6 +116,16 @@ def _apply_company_to_extended(doc: Any, company: dict, direction: str) -> None:
     setattr(doc, f"{role}_tax_code", company_fields["tax_code"])
     setattr(doc, f"{role}_address", company_fields["address"])
 
+    # Keep duplicated business fields synchronized with the party chosen for the batch.
+    if doc.document_type == "state_budget_payment":
+        doc.metadata.update({
+            "taxpayer_name": company_fields["name"],
+            "taxpayer_tax_code": company_fields["tax_code"],
+            "taxpayer_address": company_fields["address"],
+            "authorized_payer_name": company_fields["name"],
+            "authorized_payer_address": company_fields["address"],
+        })
+
 
 def _short_document_base(document_type: str, code: str | int, role: str | None = None) -> str:
     prefixes = {
@@ -478,6 +488,7 @@ def create_batch(
                         "references_document_id": original.document_id,
                         "reference_invoice_number": original_invoice_number,
                         "reference_series": original_series,
+                        "reference_issue_date": original.issue_date,
                     })
 
                     if type_key == "adjustment_invoice":
