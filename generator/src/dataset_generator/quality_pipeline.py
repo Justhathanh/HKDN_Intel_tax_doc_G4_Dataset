@@ -833,10 +833,9 @@ def create_deterministic_full_archive(batch_dir: Path) -> Path:
         archive_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
     ) as archive:
         for name, data in sorted(entries.items()):
-            info = zipfile.ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
+            info = zipfile.ZipInfo(f"dataset/{name}", date_time=(2020, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o100644 << 16
-            info.filename = f"dataset/{name}"
             archive.writestr(
                 info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9
             )
