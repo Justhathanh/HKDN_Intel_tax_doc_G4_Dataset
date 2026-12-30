@@ -114,6 +114,21 @@ def test_create_batch_integrates_quality_pipeline_and_upload_manifest(tmp_path, 
     assert any(name.endswith(".pdf") for name in document_files)
     assert any(name.endswith(".jpg") for name in document_files)
     assert any(name.endswith(".png") for name in document_files)
+    for name in document_files:
+        relative = Path(name).relative_to("dataset/documents")
+        folder = relative.parts[0]
+        filename = relative.name
+        assert filename == "relationship.json" or filename.startswith(folder)
+
+    mixed_files = [name for name in full_names if name.startswith("dataset/mixed/")]
+    assert mixed_files
+    assert all(Path(name).name == "manifest.json" or Path(name).suffix.lower() == ".pdf"
+               for name in mixed_files)
+    duplicate_files = [name for name in full_names if name.startswith("dataset/duplicate/")]
+    assert duplicate_files
+    assert any(name.endswith("/relationship.json") for name in duplicate_files)
+    assert not any(name.endswith("/manifest.json") for name in duplicate_files)
+
 
 
 def test_upload_manifest_preserves_adjustment_original_relationship(tmp_path, monkeypatch):
