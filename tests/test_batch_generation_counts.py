@@ -153,7 +153,7 @@ def test_all_seven_non_vat_core_profiles_have_acceptance_evidence(tmp_path, monk
         assert (document_dir / "ground_truth.json").is_file()
         if document_type in {"adjustment_invoice", "replacement_invoice"}:
             assert record["related_document_id"]
-            assert (document_dir / "relationship.json").is_file()
+            assert canonical["metadata"]["references_document_id"] == record["related_document_id"]
 
     with zipfile.ZipFile(archive) as full:
         names = set(full.namelist())
