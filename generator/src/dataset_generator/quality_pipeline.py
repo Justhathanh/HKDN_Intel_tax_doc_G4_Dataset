@@ -779,6 +779,56 @@ def create_deterministic_full_archive(batch_dir: Path) -> Path:
     if actual_ground_truth != required_ground_truth:
         raise ValueError("Full Dataset Ground Truth catalog contract mismatch")
 
+    # Enforce the per-folder artifact naming and sample-specific metadata rules.
+    document_groups: dict[str, set[str]] = {}
+    for name in entries:
+        parts = Path(name).parts
+        if len(parts) >= 3 and parts[0] == "documents":
+            document_groups.setdefault(parts[1], set()).add(parts[-1])
+    for folder_name, filenames in document_groups.items():
+        allowed = {"relationship.json"}
+        for filename in filenames:
+            if filename == "relationship.json":
+                continue
+            if not filename.startswith(folder_name):
+                raise ValueError(
+                    f"Document artifact stem does not match folder {folder_name}: {filename}"
+                )
+            if Path(filename).suffix.lower() not in {".pdf", ".xml", ".jpg", ".jpeg", ".png"}:
+                raise ValueError(
+                    f"Unexpected public document artifact in {folder_name}: {filename}"
+                )
+        if f"{folder_name}.pdf" not in filenames or f"{folder_name}.xml" not in filenames:
+            raise ValueError(f"Document folder must contain matching PDF and XML: {folder_name}")
+        if folder_name.startswith(("adjustment_invoice", "replacement_invoice")):
+            if "relationship.json" not in filenames:
+                raise ValueError(f"Related invoice folder is missing relationship.json: {folder_name}")
+        elif "relationship.json" in filenames:
+            raise ValueError(f"Unexpected relationship.json in document folder: {folder_name}")
+
+    mixed_groups: dict[str, set[str]] = {}
+    duplicate_groups: dict[str, set[str]] = {}
+    for name in entries:
+        parts = Path(name).parts
+        if len(parts) >= 3 and parts[0] == "mixed":
+            mixed_groups.setdefault(parts[1], set()).add(parts[-1])
+        if len(parts) >= 3 and parts[0] == "duplicate":
+            duplicate_groups.setdefault(parts[1], set()).add(parts[-1])
+    for folder_name, filenames in mixed_groups.items():
+        if "manifest.json" not in filenames or f"{folder_name}.pdf" not in filenames:
+            raise ValueError(f"Mixed sample must contain its PDF and manifest: {folder_name}")
+        if filenames - {"manifest.json", f"{folder_name}.pdf"}:
+            raise ValueError(f"Unexpected artifact in mixed sample: {folder_name}")
+    for folder_name, filenames in duplicate_groups.items():
+        artifacts = {
+            name for name in filenames
+            if Path(name).suffix.lower() in {".pdf", ".jpg", ".jpeg", ".png"}
+        }
+        if "relationship.json" not in filenames or len(artifacts) != 1:
+            raise ValueError(f"Duplicate sample must contain one artifact and relationship.json: {folder_name}")
+        if filenames != artifacts | {"relationship.json"}:
+            raise ValueError(f"Unexpected artifact in duplicate sample: {folder_name}")
+
     with zipfile.ZipFile(
         archive_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
     ) as archive:
