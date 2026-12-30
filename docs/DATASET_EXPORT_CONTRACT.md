@@ -2,63 +2,90 @@
 
 ## 1. Canonical source
 
-PDF, XML and Ground Truth must be generated from the same per-document `canonical.json`.
+PDF, XML and Ground Truth are generated from the same per-document `canonical.json`.
 The XML currently uses `thtax-synthetic-internal-v1`: it is well-formed XML for parser/integration testing, **not** a verified Vietnamese tax XML schema. Keep `xml_schema_verified=false` and `xml_schema_version=null` until an authoritative schema/version has been reviewed.
 
-## 2. Per-document artifacts
+## 2. Full Dataset ZIP — public Acceptance Contract
 
-Each valid document bundle contains:
-- PDF source representation (`invoice.pdf` for Core VAT; `document.pdf` for Extended).
-- `document.xml`, serialized from canonical data.
-- `canonical.json`, `ground_truth.json`, `manifest.json`.
-- Optional raster/scan representations such as `invoice_scan.pdf` and per-page `images/`, when generated for the selected scenario.
+The downloadable Full Dataset ZIP must extract to exactly this top-level layout:
 
-The manifest records artifact path, MIME type, byte size and SHA-256. It also records the XML format, well-formedness, schema-verification state and canonical-source relationship.
+```text
+dataset/
+├── documents/
+│   └── <document_type><NNN>/
+│       ├── <same-folder-name>.pdf
+│       ├── <same-folder-name>_scan.pdf       # when generated
+│       ├── <same-folder-name>.jpg            # when generated
+│       ├── <same-folder-name>.png            # when generated
+│       ├── <same-folder-name>.xml
+│       └── relationship.json                 # adjustment/replacement only
+├── mixed/
+│   └── mixed<NNN>/
+│       ├── mixed<NNN>.pdf
+│       └── manifest.json
+├── duplicate/
+│   └── duplicate<NNN>/
+│       ├── duplicate<NNN>.<pdf|jpg|png>
+│       └── relationship.json
+├── ground_truth/
+│   ├── documents.json
+│   ├── fields.json
+│   ├── classification.json
+│   ├── relationships.json
+│   └── pages.json
+├── manifest.json
+├── dataset_index.csv
+└── validation_report.json
+```
 
-## 3. Adjustment and replacement scenarios
+### Required packaging rules
 
-Adjustment documents can be generated with either an original VAT invoice or an original Sales Invoice in the same Batch. The Streamlit UI exposes this choice when `adjustment_invoice` is selected. The chosen original type is preserved in the root document, adjusted snapshot and scenario XML. Replacement scenarios currently continue to use an original VAT invoice:
+1. The ZIP contains one `dataset/` root directory. No additional wrapper directory is allowed.
+2. Every logical document has its own folder directly under `dataset/documents/`.
+3. Folder and artifact stems use the same type prefix and three-digit lookup code. A collision suffix such as `__2` may be appended to the folder and all corresponding artifact stems.
+4. PDF, scan PDF, JPG, PNG and XML representations of one document stay together in that document folder. Omit formats that were not generated; do not create empty placeholders.
+5. Page images are stored directly in the document folder. The first page uses the base stem; additional pages use `_page_NN`.
+6. Adjustment and replacement folders contain a `relationship.json` that resolves the source document ID and scenario relationship.
+7. Every mixed sample has its own folder and `manifest.json`.
+8. Every duplicate sample has its own folder and `relationship.json`.
+9. `ground_truth/` contains exactly the five catalog files shown above. Per-document canonical and Ground Truth source files are internal generation artifacts and are not copied into the public ZIP.
+10. The dataset root contains exactly `manifest.json`, `dataset_index.csv` and `validation_report.json`.
+11. Root manifest paths, index paths, Ground Truth references, relationship references and SHA-256 inventory must resolve to the artifacts actually present in the ZIP.
+12. The ZIP must be validated against this structure before it is made available for download.
+
+The local generation workspace may retain canonical JSON, per-document manifests, page maps, intermediate snapshots and quality reports. These internal files must not silently expand the public Full Dataset ZIP contract.
+
+## 3. Per-document internal artifacts
+
+Each internal document bundle retains:
+- `canonical.json` as the source of truth.
+- PDF and XML rendered from the canonical record.
+- `ground_truth.json`, per-document `manifest.json`, and page mapping metadata where applicable.
+- Optional scan and page-image derivatives.
+
+Internal manifests record artifact path, MIME type, byte size and SHA-256. They also record XML format, well-formedness, schema-verification state and canonical-source relationship.
+
+## 4. Adjustment and replacement scenarios
+
+Adjustment documents can be generated with either an original VAT invoice or an original Sales Invoice in the same Batch. Replacement scenarios currently continue to use an original VAT invoice:
 - `scenario_id` groups the pair.
 - Original invoice has role `original`.
 - Related document has role `adjustment` or `replacement` and points to the original using `references_document_id`.
 - Adjustment stores an absolute adjustment amount plus a signed business delta. Expected final total is original total plus signed delta.
 - Replacement stores the replacement total. Expected final total equals the replacement total; the original is superseded and is not added to it.
 
-These are synthetic scenario semantics for testing relationships and calculations, not a claim of legal compliance.
+The public `relationship.json` preserves the relationship needed to resolve these scenarios. These are synthetic scenario semantics for testing relationships and calculations, not a claim of legal compliance.
 
-## 4. Batch exports
+## 5. Upload Dataset
 
-### Full Dataset
-Contains generated source files, raster/scan derivatives, canonical data, Ground Truth, per-document manifests, batch manifest, validation report and dataset index. Use this for internal QA and evaluation.
+Upload Dataset is a separate clean-input archive. It contains only selected input artifacts under their original `documents/`, `mixed/` and `duplicate/` paths, plus a sanitized root `manifest.json`. It excludes canonical JSON, Ground Truth, labels, validation reports, per-document manifests, and generated scan/page derivatives. Its manifest contains stable IDs, input paths, byte sizes, SHA-256 hashes and relationship references only; it must not expose expected field values, classification labels or validation outcomes.
 
-### Upload Dataset
-Contains the selected input artifacts under their original `documents/`, `mixed/` and `duplicate/` paths. It may include the primary PDF/XML/image inputs and explicitly selected composite or duplicate test inputs. It excludes canonical JSON, per-document manifests, Ground Truth, labels, validation reports and generated scan/page derivatives. A single sanitized root `manifest.json` is included: it contains stable document/sample IDs, input paths, byte sizes, SHA-256 hashes and relationship references only. It does not contain expected field values, classification labels or validation outcomes. This preserves the mapping between an original invoice and its adjustment/replacement, and between a source and its intentional duplicate, without leaking answer keys. Every input artifact is byte-identical to its counterpart in the Full Dataset. Keep Full Dataset as the evaluation reference.
+Every input artifact must be byte-identical to its counterpart in the Full Dataset. Use Upload Dataset as system input and Full Dataset as the evaluation reference.
 
-## 5. Scope labels
+## 6. Scope labels
 
 Registry status describes generator and internal contract support. The seven bounded synthetic profiles promoted to Supported – Core must pass canonical field validation, domain checks, PDF/XML rendering, Ground Truth consistency and package-integrity tests. `schema_verified=false`, `xml_schema_verified=false` and `digital_signature_created=false` remain independent: Supported – Core does not mean official tax XML, digital signature or legal issuance.
 
+## 7. Local dataset cleanup
 
-## Document folders and short filenames
-
-Both Full Dataset and Upload Dataset ZIPs expose one top-level folder per document directly under `documents/`. The folder name is based on the document type and its random three-digit human-lookup code, for example `tax_invoice387/` or `sales_invoice142/`. Related artifacts in that document bundle use the same prefix and code, including PDF, XML, scan PDF and page images.
-
-The stable identity remains `document_id`, not the filename code. Each per-document `manifest.json`, the batch manifest and `dataset_index.json` retain the document ID and map it to `folder_name` and `relative_path`. The three-digit code is randomly selected from 001–999, is not derived from the batch seed, and collisions across documents or batches are allowed.
-
-If two documents in the same batch have the same type and random code, the folder name receives a collision suffix such as `tax_invoice027__2/`. The code itself remains unchanged and collisions remain allowed; the suffix only prevents files from overwriting each other.
-
-For adjustment/replacement scenarios, each document ID has its own folder. The original VAT invoice is stored in a `tax_invoiceNNN/` folder with `tax_invoiceNNN_root.pdf` and `tax_invoiceNNN_root.xml`. The related adjustment/replacement document is stored in its own type folder, such as `adjustment_invoiceNNN/`, with its role-specific PDF (for example `adjustment_invoiceNNN_adjustment.pdf` and `adjustment_invoiceNNN_adjusted.pdf`, or `replacement_invoiceNNN_replacement.pdf`) and scenario XML. Both folders share the scenario's three-digit lookup code. The batch manifest links them using `scenario_id`, `document_id` and `related_document_id`.
-
-The combined scenario XML is stored with the adjustment/replacement document and its artifact entry is recorded in that document's manifest. The Windows Explorer "Type" label can show the default associated application (for example Microsoft Edge); verify the actual file extension and inspect the XML declaration/content rather than relying on that label.
-
-
-## 6. Local dataset cleanup
-
-The **Kho dữ liệu** tab provides a per-batch delete action. The user must explicitly confirm before deletion. The operation removes only the selected batch directory and its adjacent Full Dataset and Upload Dataset ZIP files, and validates that the target is inside `datasets/companies/`. It does not delete source code, other batches or GitHub history. Generated company datasets and ZIP archives are ignored by `.gitignore`.
-
-
-## 7. Batch and company deletion
-
-The **Kho dữ liệu** tab displays a checkbox beside each batch and supports deleting multiple selected batches in one confirmed operation. It removes each selected batch directory and the adjacent Full Dataset and Upload Dataset ZIP archives. All selected paths are validated before deletion begins.
-
-The **Quản lý công ty** tab supports permanent deletion of a company profile. This removes the matching entry from `configs/companies.json` and the company's complete local storage directory, including all batches and ZIP archives. The action requires explicit confirmation and rejects unsafe company IDs or paths outside `datasets/companies/`. This is a destructive local cleanup operation; it does not delete Git history or external copies already downloaded by users.
+The **Kho dữ liệu** tab provides per-batch and multi-batch deletion after explicit confirmation. It removes only selected batch directories and adjacent Full Dataset/Upload Dataset ZIP files, with path validation inside `datasets/companies/`. The **Quản lý công ty** tab supports permanent deletion of a company profile and its local storage after explicit confirmation. These actions do not delete Git history or external copies already downloaded by users.
