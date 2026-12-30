@@ -215,19 +215,11 @@ def _document_id_for_row(row: dict) -> str:
     if parts[0] == "documents":
         return parts[1]
     if parts[0] == "business-invalid":
-        return f"invalid-{rel.stem}"
-    if parts[0] == "entity":
-        return "entity-mismatch-001"
-    if parts[0] == "receipt":
-        return f"receipt-{rel.stem}"
-    if parts[0] == "notice":
-        return f"tax-notice-{rel.stem}"
-    if parts[0] == "unknown":
-        return f"unknown-{rel.stem}"
-    if parts[0] == "unsafe":
-        return f"unsafe-{rel.stem}"
-    if parts[0] == "boundary":
-        return f"boundary-{rel.stem}"
+        scenario = row.get("scenario_id") or rel.stem
+        token = hashlib.sha256(scenario.encode("utf-8")).hexdigest()[:10].upper()
+        return f"DOC-{token}"
+    if parts[0] in {"entity", "receipt", "notice", "unknown", "unsafe", "boundary"}:
+        return f"DOC-{row['sample_id'].removeprefix('SAMPLE-')}"
     return f"{rel.parent.name}-{rel.stem}"
 
 
