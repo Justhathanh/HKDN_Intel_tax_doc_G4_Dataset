@@ -193,14 +193,7 @@ def render_generate_tab(active: list[dict]) -> None:
     with right:
         st.subheader("2. Chọn loại chứng từ")
 
-        allow_unverified = st.checkbox(
-            "Cho phép sinh chứng từ chưa xác minh schema",
-            value=False,
-            help=(
-                "Cho phép tạo dữ liệu tham khảo cho các loại needs_review. "
-                "Các mẫu này không được xem là đã xác minh pháp lý."
-            ),
-        )
+        allow_unverified = False
 
         available_types = [
             key
@@ -226,6 +219,7 @@ def render_generate_tab(active: list[dict]) -> None:
             ),
         )
 
+        counts_by_type: dict[str, int] = {}
         for type_key in selected_types:
             spec = DOCUMENT_TYPE_REGISTRY[type_key]
 
@@ -233,8 +227,18 @@ def render_generate_tab(active: list[dict]) -> None:
                 st.write(spec.description)
                 st.caption(
                     f"Trạng thái: {spec.status} · "
-                    f"{'Core/MVP' if spec.in_mvp else 'Extended'}"
+                    f"{'Core/MVP' if spec.in_mvp else 'Extended'} · "
+                    f"Hồ sơ pháp lý: {spec.legal_profile_status} · "
+                    f"XML schema: {'verified' if spec.xml_schema_verified else 'nội bộ/chưa xác minh'}"
                 )
+                counts_by_type[type_key] = int(st.number_input(
+                    "Số chứng từ hợp lệ",
+                    min_value=1,
+                    max_value=500,
+                    value=10,
+                    step=1,
+                    key=f"count-{type_key}",
+                ))
 
         adjustment_original_type = "vat_invoice"
         if "adjustment_invoice" in selected_types:
@@ -244,7 +248,7 @@ def render_generate_tab(active: list[dict]) -> None:
                 format_func=lambda value: (
                     "Hóa đơn GTGT" if value == "vat_invoice" else "Hóa đơn bán hàng"
                 ),
-                help="Hóa đơn gốc và trạng thái sau điều chỉnh sẽ giữ cùng loại. Sales Invoice là dữ liệu Extended chưa xác minh schema pháp lý.",
+                help="Hóa đơn gốc và trạng thái sau điều chỉnh sẽ giữ cùng loại. Cả hai lựa chọn đều tạo dữ liệu Core tổng hợp; XML là định dạng nội bộ.",
             )
 
         direction = st.selectbox(
@@ -266,18 +270,9 @@ def render_generate_tab(active: list[dict]) -> None:
     st.divider()
     st.subheader("3. Cấu hình Batch")
 
-    col1, col2, col3 = st.columns(3)
+    col1, col2 = st.columns(2)
 
     with col1:
-        count = st.number_input(
-            "Số chứng từ hợp lệ cho mỗi loại",
-            min_value=1,
-            max_value=500,
-            value=10,
-            step=1,
-        )
-
-    with col2:
         seed = st.number_input(
             "Seed",
             min_value=1,
@@ -286,7 +281,7 @@ def render_generate_tab(active: list[dict]) -> None:
             step=1,
         )
 
-    with col3:
+    with col2:
         include_negative = st.checkbox(
             "Tạo thêm bộ dữ liệu lỗi",
             value=True,
@@ -302,21 +297,26 @@ def render_generate_tab(active: list[dict]) -> None:
         )
 
     st.caption(
-        "Bộ dữ liệu lỗi gồm lỗi nghiệp vụ và file hỏng. "
-        "Không trộn các mẫu lỗi vào tập đánh giá OCR sạch."
+        "Bộ dữ liệu lỗi hiện hỗ trợ VAT Invoice. "
+        "Không trộn mẫu lỗi vào tập đánh giá dữ liệu hợp lệ."
     )
 
     if selected_types:
-        requested_total = len(selected_types) * int(count)
+        requested_total = sum(counts_by_type.values())
         scenario_originals = sum(
-            1 for key in selected_types
+            counts_by_type[key]
+            for key in selected_types
             if key in {"adjustment_invoice", "replacement_invoice"}
-        ) * int(count)
-        total = requested_total + scenario_originals
+        )
+        negative_estimate = (
+            7 if include_negative and "vat_invoice" in selected_types else 0
+        )
+        total = requested_total + scenario_originals + negative_estimate
         st.info(
-            f"Dự kiến tạo {total} chứng từ gốc/liên kết "
-            f"({requested_total} chứng từ được chọn + "
-            f"{scenario_originals} hóa đơn gốc cho scenario)."
+            f"Dự kiến tạo {total} chứng từ/file "
+            f"({requested_total} chứng từ theo cấu hình + "
+            f"{scenario_originals} hóa đơn gốc liên kết + "
+            f"{negative_estimate} mẫu lỗi)."
         )
     else:
         st.info("Hãy chọn ít nhất một loại chứng từ.")
@@ -335,11 +335,12 @@ def render_generate_tab(active: list[dict]) -> None:
                     company=selected,
                     document_types=selected_types,
                     direction=direction,
-                    count_per_type=int(count),
+                    count_per_type=max(counts_by_type.values()),
                     seed=int(seed),
                     include_negative=include_negative,
                     allow_unverified=allow_unverified,
                     adjustment_original_type=adjustment_original_type,
+                    counts_by_type=counts_by_type,
                 )
 
                 st.success("Đã tạo dataset.")
@@ -591,18 +592,40 @@ def render_thtax_tab(active: list[dict]) -> None:
     )
     company = labels[selected_label]
 
+    st.subheader("1. Chọn loại chứng từ")
+    available_types = [
+        key for key, spec in DOCUMENT_TYPE_REGISTRY.items()
+        if spec.status == "supported"
+    ]
+    selected_types = st.multiselect(
+        "Loại chứng từ cần tạo",
+        options=available_types,
+        default=["vat_invoice"] if "vat_invoice" in available_types else [],
+        format_func=lambda key: DOCUMENT_TYPE_REGISTRY[key].display_name,
+        key="thtax_pack_types",
+        help="Chọn rõ các loại chứng từ Core muốn bổ sung vào bộ kiểm thử.",
+    )
     count = st.number_input(
-        "Số mẫu mỗi nhóm", min_value=2, max_value=200,
-        value=5, step=1, key="thtax_pack_count"
+        "Số chứng từ mỗi loại / mỗi chiều", min_value=1, max_value=200,
+        value=2, step=1, key="thtax_pack_count"
     )
     seed = st.number_input(
         "Seed", min_value=1, max_value=1_000_000,
         value=42, step=1, key="thtax_pack_seed"
     )
 
+    selected_extended = [key for key in selected_types if key != "vat_invoice"]
+    selected_file_count = len(selected_extended) * int(count) * 2 * 3
+    if "vat_invoice" in selected_types:
+        selected_file_count += int(count) * 2 * 6
     st.caption(
-        f"Khoảng {int(count) * 13 + 51} file. "
+        f"Đã chọn {len(selected_types)} loại · dự kiến {len(selected_types) * int(count) * 2} "
+        f"chứng từ chính và khoảng {selected_file_count} file đầu vào. "
         f"MST trên THTax phải trùng: {company['tax_code']}"
+    )
+    st.warning(
+        "Chỉ sinh các loại chứng từ bạn chọn. Mỗi chứng từ Core mở rộng có đủ PDF, PNG và XML; "
+        "VAT có thêm layout/scan và các ca acceptance chuyên biệt. XML mở rộng là định dạng nội bộ."
     )
     st.warning(
         "Dữ liệu là giả lập. Tạo lại cùng công ty, seed và số mẫu "
@@ -614,6 +637,7 @@ def render_thtax_tab(active: list[dict]) -> None:
         type="primary",
         use_container_width=True,
         key="generate_thtax_pack",
+        disabled=not selected_types,
     ):
         try:
             with st.spinner("Đang tạo bộ kiểm thử THTax..."):
@@ -622,16 +646,28 @@ def render_thtax_tab(active: list[dict]) -> None:
                     OUTPUT_ROOT / company["id"] / "thtax-packs",
                     int(count),
                     int(seed),
+                    selected_types=selected_types,
                 )
 
             st.session_state["thtax_pack_path"] = str(out)
             st.session_state["thtax_pack_company_id"] = company["id"]
+            st.session_state["thtax_pack_config"] = {
+                "selected_types": sorted(selected_types),
+                "count": int(count),
+                "seed": int(seed),
+            }
             st.success("Đã tạo bộ kiểm thử thành công.")
         except Exception as exc:
             st.error(f"Không thể tạo bộ dữ liệu: {exc}")
 
+    current_pack_config = {
+        "selected_types": sorted(selected_types),
+        "count": int(count),
+        "seed": int(seed),
+    }
     if (
         st.session_state.get("thtax_pack_company_id") == company["id"]
+        and st.session_state.get("thtax_pack_config") == current_pack_config
         and st.session_state.get("thtax_pack_path")
     ):
         out = Path(st.session_state["thtax_pack_path"])
@@ -663,7 +699,7 @@ def render_thtax_tab(active: list[dict]) -> None:
                         file_name=full_archive.name,
                         mime="application/zip",
                         key=f"thtax-full-{company['id']}",
-                        help="Bao gồm files, expected.csv và manifest.json.",
+                        help="Giải nén thành dataset/ với documents, mixed, duplicate, ground_truth, manifest, index và validation report.",
                     )
         else:
             st.warning("Thư mục bộ kiểm thử không còn tồn tại.")
@@ -674,11 +710,11 @@ def main() -> None:
         layout="wide",
     )
 
-    st.title("THTAX Dataset Studio")
+    st.title("Synthetic Invoice & Document Dataset Studio")
 
     st.caption(
-        "Quản lý công ty mẫu · Sinh nhiều loại chứng từ giả lập "
-        "· Chuẩn bị dữ liệu kiểm thử OCR"
+        "Tạo, kiểm định và quản lý bộ dữ liệu hóa đơn/chứng từ giả lập "
+        "cho nhiều dự án và quy trình kiểm thử."
     )
 
     st.warning(
@@ -695,8 +731,8 @@ def main() -> None:
 
     tab_pack, tab_generate, tab_companies, tab_output = st.tabs(
         [
-            "Bộ kiểm thử THTax",
-            "Tạo dữ liệu",
+            "THTAX Acceptance",
+            "General Dataset",
             "Quản lý công ty",
             "Kho dữ liệu",
         ]

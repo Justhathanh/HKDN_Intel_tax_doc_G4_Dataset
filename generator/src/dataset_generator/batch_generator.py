@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import shutil
 import uuid
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,13 @@ from .registry import DOCUMENT_TYPE_REGISTRY
 from .validation import validate_invoice
 from .extended_validation import validate_extended_document
 from .bundle_tools import add_xml_and_refresh_manifest, add_adjustment_scenario_xml, build_dataset_index, create_upload_archive
+from .quality_pipeline import (
+    add_page_assets,
+    build_duplicate_sample,
+    build_mixed_sample,
+    expand_invoice_for_multi_page,
+    finalize_dataset_quality,
+)
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -109,6 +117,16 @@ def _apply_company_to_extended(doc: Any, company: dict, direction: str) -> None:
     setattr(doc, f"{role}_tax_code", company_fields["tax_code"])
     setattr(doc, f"{role}_address", company_fields["address"])
 
+    # Keep duplicated business fields synchronized with the party chosen for the batch.
+    if doc.document_type == "state_budget_payment":
+        doc.metadata.update({
+            "taxpayer_name": company_fields["name"],
+            "taxpayer_tax_code": company_fields["tax_code"],
+            "taxpayer_address": company_fields["address"],
+            "authorized_payer_name": company_fields["name"],
+            "authorized_payer_address": company_fields["address"],
+        })
+
 
 def _short_document_base(document_type: str, code: str | int, role: str | None = None) -> str:
     prefixes = {
@@ -123,8 +141,8 @@ def _short_document_base(document_type: str, code: str | int, role: str | None =
     }
     prefix = prefixes.get(document_type, document_type)
     formatted_code = f"{int(code):03d}"
-    suffix = f"_{role}" if role else ""
-    return f"{prefix}{formatted_code}{suffix}"
+    # Scenario labels belong in metadata, never in the canonical folder/file stem.
+    return f"{prefix}{formatted_code}"
 
     
 def _allocate_document_dir(
@@ -133,22 +151,42 @@ def _allocate_document_dir(
     code: str | int,
     role: str | None = None,
 ) -> Path:
-    """Create a readable per-document folder without changing the random lookup code."""
-    base_name = _short_document_base(document_type, code, role)
-    candidate = base_name
-    collision_index = 2
-    while (documents_dir / candidate).exists():
-        candidate = f"{base_name}__{collision_index}"
-        collision_index += 1
-    path = documents_dir / candidate
-    path.mkdir(parents=True, exist_ok=False)
-    return path
+    """Allocate a unique type-prefixed folder with exactly one three-digit code."""
+    documents_dir.mkdir(parents=True, exist_ok=True)
+    prefix = _short_document_base(document_type, 1).removesuffix("001")
+    selected_code = int(code)
+    for _ in range(999):
+        if not 1 <= selected_code <= 999:
+            selected_code = secrets.randbelow(999) + 1
+        base_without_role = f"{prefix}{selected_code:03d}"
+        collision = any(
+            existing.is_dir()
+            and (
+                existing.name == base_without_role
+                or existing.name.startswith(f"{base_without_role}_")
+            )
+            for existing in documents_dir.iterdir()
+        )
+        if not collision:
+            base_name = _short_document_base(document_type, selected_code, role)
+            path = documents_dir / base_name
+            path.mkdir(parents=True, exist_ok=False)
+            return path
+        selected_code = secrets.randbelow(999) + 1
+    raise ValueError(f"No free three-digit filename code remains for {document_type}")
+
+
+def _folder_filename_code(document_dir: Path) -> str:
+    match = re.search(r"(\d{3})(?:_[a-z][a-z0-9_-]*)?$", document_dir.name)
+    if not match:
+        raise ValueError(f"Document folder does not follow the three-digit naming contract: {document_dir.name}")
+    return match.group(1)
 
 
 def _record_folder_metadata(document_dir: Path, filename_code: int) -> None:
     manifest_path = document_dir / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    manifest["filename_code"] = f"{filename_code:03d}"
+    manifest["filename_code"] = _folder_filename_code(document_dir)
     manifest["folder_name"] = document_dir.name
     manifest["relative_path"] = document_dir.relative_to(document_dir.parents[1]).as_posix()
     manifest_path.write_text(
@@ -278,6 +316,7 @@ def create_batch(
     include_negative: bool,
     allow_unverified: bool = False,
     adjustment_original_type: str = "vat_invoice",
+    counts_by_type: dict[str, int] | None = None,
 ) -> Path:
     if adjustment_original_type not in {"vat_invoice", "sales_invoice"}:
         raise ValueError("adjustment_original_type must be vat_invoice or sales_invoice")
@@ -285,6 +324,17 @@ def create_batch(
         raise ValueError("Select at least one document type")
     if count_per_type < 1:
         raise ValueError("count_per_type must be >= 1")
+    effective_counts = {
+        type_key: int(counts_by_type[type_key])
+        if counts_by_type is not None and type_key in counts_by_type
+        else int(count_per_type)
+        for type_key in document_types
+    }
+    if counts_by_type is not None and set(counts_by_type) != set(document_types):
+        raise ValueError("counts_by_type must contain exactly the selected document types")
+    invalid_counts = {key: value for key, value in effective_counts.items() if value < 1}
+    if invalid_counts:
+        raise ValueError(f"Each selected document type must request at least 1 sample: {invalid_counts}")
     if direction not in {"incoming", "outgoing"}:
         raise ValueError("direction must be incoming or outgoing")
 
@@ -328,7 +378,7 @@ def create_batch(
     for type_index, type_key in enumerate(document_types):
         spec = DOCUMENT_TYPE_REGISTRY[type_key]
 
-        for index in range(count_per_type):
+        for index in range(effective_counts[type_key]):
             current_seed = seed + type_index * 100_000 + index
             # Human-friendly lookup code only; collisions across files/batches are allowed.
             filename_code = secrets.randbelow(999) + 1
@@ -336,6 +386,10 @@ def create_batch(
             if type_key == "vat_invoice":
                 invoice = create_sample_invoice(current_seed, scenario="valid")
                 _apply_company_to_vat(invoice, company, direction)
+                if index == 0:
+                    # One requested invoice becomes the explicit multi-page fixture;
+                    # its document ID and folder remain unchanged.
+                    expand_invoice_for_multi_page(invoice, seed=current_seed)
 
                 seen = {
                     (record["series"], record["invoice_number"])
@@ -353,9 +407,11 @@ def create_batch(
 
                 output_dir = _allocate_document_dir(documents_dir, type_key, filename_code)
                 write_bundle(invoice, output_dir)
-                short_base = _short_document_base(type_key, filename_code)
+                short_base = output_dir.name
                 _rename_pdf_artifacts(output_dir, short_base, "invoice.pdf")
                 add_xml_and_refresh_manifest(output_dir, f"{short_base}.xml")
+                if index == 0:
+                    add_page_assets(output_dir, short_base, invoice.to_dict())
                 _record_folder_metadata(output_dir, filename_code)
 
                 record = {
@@ -365,7 +421,7 @@ def create_batch(
                     "validation_status": "passed",
                     "series": invoice.series,
                     "invoice_number": invoice.invoice_number,
-                    "filename_code": f"{filename_code:03d}",
+                    "filename_code": _folder_filename_code(output_dir),
                     "folder_name": output_dir.name,
                     "relative_path": output_dir.relative_to(batch_dir).as_posix(),
                 }
@@ -429,6 +485,12 @@ def create_batch(
                             },
                         })
 
+                    # A dependent invoice cannot predate the invoice it references.
+                    source_issue_date = date.fromisoformat(original.issue_date)
+                    dependent_issue_date = date.fromisoformat(doc.issue_date)
+                    if dependent_issue_date <= source_issue_date:
+                        doc.issue_date = (source_issue_date + timedelta(days=1)).isoformat()
+
                     # Preserve identical seller/buyer parties across the linked documents.
                     doc.issuer_name = original_seller.name
                     doc.issuer_tax_code = original_seller.tax_code
@@ -453,6 +515,7 @@ def create_batch(
                         "references_document_id": original.document_id,
                         "reference_invoice_number": original_invoice_number,
                         "reference_series": original_series,
+                        "reference_issue_date": original.issue_date,
                     })
 
                     if type_key == "adjustment_invoice":
@@ -509,7 +572,7 @@ def create_batch(
                             )
                         original_dir = _allocate_document_dir(documents_dir, original_type, filename_code)
                         write_bundle(original, original_dir)
-                        root_base = _short_document_base(original_type, filename_code, "root")
+                        root_base = original_dir.name
                         _rename_pdf_artifacts(original_dir, root_base, "invoice.pdf")
                     else:
                         original_errors = validate_extended_document(original)
@@ -520,21 +583,21 @@ def create_batch(
                             )
                         original_dir = _allocate_document_dir(documents_dir, original_type, filename_code)
                         write_extended_bundle(original, original_dir, seed=original_seed)
-                        root_base = _short_document_base(original_type, filename_code, "root")
+                        root_base = original_dir.name
                         _rename_pdf_artifacts(original_dir, root_base, "document.pdf")
                     add_xml_and_refresh_manifest(original_dir, f"{root_base}.xml")
                     _record_folder_metadata(original_dir, filename_code)
                     scenario_original_record = {
                         "document_id": original.document_id,
                         "document_type": original_type,
-                        "document_label": "core_synthetic" if original_type == "vat_invoice" else "reference_unverified_synthetic",
-                        "validation_status": "passed" if original_type == "vat_invoice" else "passed_basic_checks",
+                        "document_label": "core_synthetic",
+                        "validation_status": "passed",
                         "scenario_id": scenario_id,
                         "scenario_role": "original",
                         "related_document_id": doc.document_id,
                         "series": original_series,
                         "invoice_number": original_invoice_number,
-                        "filename_code": f"{filename_code:03d}",
+                        "filename_code": _folder_filename_code(original_dir),
                         "folder_name": original_dir.name,
                         "relative_path": original_dir.relative_to(batch_dir).as_posix(),
                     }
@@ -549,21 +612,15 @@ def create_batch(
                 output_dir = _allocate_document_dir(documents_dir, type_key, filename_code)
                 write_extended_bundle(doc, output_dir, seed=current_seed)
                 if scenario_id:
-                    scenario_base = _short_document_base(type_key, filename_code)
+                    scenario_base = output_dir.name
                     if type_key == "adjustment_invoice":
-                        adjustment_base = f"{scenario_base}_adjustment"
-                        _rename_pdf_artifacts(output_dir, adjustment_base, "document.pdf")
-                        adjusted_base = f"{scenario_base}_adjusted"
-                        adjusted_pdf = output_dir / f"{adjusted_base}.pdf"
+                        _rename_pdf_artifacts(output_dir, scenario_base, "document.pdf")
                         if isinstance(adjusted_invoice_snapshot, CanonicalInvoice):
-                            export_pdf(adjusted_invoice_snapshot, adjusted_pdf)
                             adjusted_snapshot_dict = adjusted_invoice_snapshot.to_dict()
                         else:
-                            render_extended_pdf(adjusted_invoice_snapshot, adjusted_pdf)
                             adjusted_snapshot_dict = adjusted_invoice_snapshot.to_dict()
                     else:
-                        adjusted_base = f"{scenario_base}_replacement"
-                        _rename_pdf_artifacts(output_dir, adjusted_base, "document.pdf")
+                        _rename_pdf_artifacts(output_dir, scenario_base, "document.pdf")
                         adjusted_snapshot_dict = None
 
                     if adjusted_snapshot_dict is not None:
@@ -571,6 +628,17 @@ def create_batch(
                             json.dumps(adjusted_snapshot_dict, ensure_ascii=False, indent=2),
                             encoding="utf-8",
                         )
+                        adjusted_pdf_path = output_dir / "adjusted_state.pdf"
+                        if isinstance(adjusted_invoice_snapshot, ExtendedDocument):
+                            render_extended_pdf(
+                                adjusted_invoice_snapshot,
+                                adjusted_pdf_path,
+                            )
+                        else:
+                            export_pdf(
+                                adjusted_invoice_snapshot,
+                                adjusted_pdf_path,
+                            )
                     add_adjustment_scenario_xml(
                         batch_dir,
                         original.document_id,
@@ -581,7 +649,7 @@ def create_batch(
                         adjusted_snapshot=adjusted_snapshot_dict,
                     )
                 else:
-                    short_base = _short_document_base(type_key, filename_code)
+                    short_base = output_dir.name
                     _rename_pdf_artifacts(output_dir, short_base, "document.pdf")
                     add_xml_and_refresh_manifest(output_dir, f"{short_base}.xml")
                 _record_folder_metadata(output_dir, filename_code)
@@ -589,14 +657,14 @@ def create_batch(
                 record = {
                     "document_id": doc.document_id,
                     "document_type": type_key,
-                    "document_label": "reference_unverified_synthetic",
-                    "validation_status": "passed_basic_checks",
+                    "document_label": "core_synthetic",
+                    "validation_status": "passed",
                     **({
                         "scenario_id": doc.metadata["scenario_id"],
                         "scenario_role": doc.metadata["role"],
                         "related_document_id": doc.metadata["references_document_id"],
                     } if type_key in {"adjustment_invoice", "replacement_invoice"} else {}),
-                    "filename_code": f"{filename_code:03d}",
+                    "filename_code": _folder_filename_code(output_dir),
                     "folder_name": output_dir.name,
                     "relative_path": output_dir.relative_to(batch_dir).as_posix(),
                 }
@@ -672,7 +740,7 @@ def create_batch(
                 negative_dir,
                 validation_errors=errors,
             )
-            negative_base = _short_document_base("vat_invoice", negative_code, case)
+            negative_base = negative_dir.name
             _rename_pdf_artifacts(negative_dir, negative_base, "invoice.pdf")
             add_xml_and_refresh_manifest(negative_dir, f"{negative_base}.xml")
             _record_folder_metadata(negative_dir, negative_code)
@@ -723,8 +791,9 @@ def create_batch(
         "adjustment_original_type": adjustment_original_type,
         "synthetic": True,
         "seed": seed,
-        "filename_code_policy": "random_001_999_human_lookup_only_collisions_allowed",
+        "filename_code_policy": "random_001_999_unique_per_document_type_no_collision_suffix",
         "count_per_type": count_per_type,
+        "requested_count_by_type": effective_counts,
         "valid_count": sum(valid_count_by_type.values()),
         "valid_count_by_type": valid_count_by_type,
         "negative_count": negative_count,
@@ -771,10 +840,36 @@ def create_batch(
     )
 
     build_dataset_index(batch_dir)
-    create_upload_archive(batch_dir)
-    zip_path = shutil.make_archive(
-        str(batch_dir),
-        "zip",
-        root_dir=str(batch_dir),
+
+    # Mixed is emitted only when the selected batch explicitly contains all
+    # component types; it never silently introduces unrequested document types.
+    mixed_manifest = None
+    if {"vat_invoice", "sales_invoice", "fee_receipt"}.issubset(set(document_types)):
+        mixed_manifest = build_mixed_sample(
+            batch_dir=batch_dir,
+            company=company,
+            seed=seed,
+            direction=direction,
+            code=secrets.randbelow(999) + 1,
+        )
+
+    duplicate_relation = build_duplicate_sample(
+        batch_dir,
+        code=secrets.randbelow(999) + 1,
     )
+    zip_path, upload_path, quality_report = finalize_dataset_quality(
+        batch_dir,
+        mixed_manifest=mixed_manifest,
+        duplicate_relation=duplicate_relation,
+    )
+    manifest["quality_status"] = quality_report["status"]
+    manifest["full_dataset_archive"] = zip_path.name
+    manifest["upload_dataset_archive"] = upload_path.name
+    (batch_dir / "batch_manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    # Rebuild after the final metadata update so the archive is self-contained.
+    from .quality_pipeline import create_deterministic_full_archive
+    zip_path = create_deterministic_full_archive(batch_dir)
     return Path(zip_path)

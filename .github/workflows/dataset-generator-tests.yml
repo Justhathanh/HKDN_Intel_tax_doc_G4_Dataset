@@ -5,12 +5,17 @@ on:
     branches:
       - main
       - feature/finalize-dataset-generator
+      - feature/dataset-quality-and-acceptance-studio
 
   pull_request:
     branches:
       - main
 
   workflow_dispatch:
+
+concurrency:
+  group: dataset-generator-tests-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

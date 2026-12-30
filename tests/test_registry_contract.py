@@ -32,6 +32,19 @@ def test_generated_extended_documents_satisfy_required_field_contracts():
         assert errors == [], f"{type_key} failed required field validation: {errors}"
 
 
+
+def test_all_seven_extended_profiles_are_supported_core_generator_contracts():
+    for type_key in EXTENDED_TYPES:
+        spec = DOCUMENT_TYPE_REGISTRY[type_key]
+        assert spec.status == "supported"
+        assert spec.in_mvp is True
+        assert spec.legal_profile_id
+        assert spec.legal_profile_status
+        # Supported synthetic generation does not claim an official XML schema.
+        assert spec.xml_schema_verified is False
+        assert spec.signature_mode == "synthetic_placeholder_only"
+
+
 def test_unmapped_required_field_is_rejected():
     spec = DOCUMENT_TYPE_REGISTRY["state_budget_payment"]
     assert "payment_date" not in spec.unmapped_required_fields

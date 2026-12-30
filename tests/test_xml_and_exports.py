@@ -124,7 +124,7 @@ def test_adjustment_scenario_links_original_and_signed_delta(tmp_path, monkeypat
     assert len(adjustment["filename_code"]) == 3
     assert adjustment["filename_code"].isdigit()
     assert 1 <= int(adjustment["filename_code"]) <= 999
-    assert manifest["filename_code_policy"] == "random_001_999_human_lookup_only_collisions_allowed"
+    assert manifest["filename_code_policy"] == "random_001_999_unique_per_document_type_no_collision_suffix"
     original_gt = json.loads(
         (batch_dir / original["relative_path"] / "ground_truth.json").read_text(encoding="utf-8")
     )
@@ -148,27 +148,27 @@ def test_adjustment_scenario_links_original_and_signed_delta(tmp_path, monkeypat
     assert scenario_xml.find("Adjusted/SyntheticTaxDocument") is not None
     adjusted_total = scenario_xml.findtext("Adjusted/SyntheticTaxDocument/Totals/grand_total")
     assert adjusted_total == expected["final_total"]
-    assert any(doc_dir.glob("adjustment_invoice*_adjustment.pdf"))
-    assert any(doc_dir.glob("adjustment_invoice*_adjusted.pdf"))
-    assert any((doc_dir / "images").glob("adjustment_invoice*_adjustment_page-001.png"))
+    assert (doc_dir / f"{adjustment['folder_name']}.pdf").is_file()
+    assert (doc_dir / "adjusted_state.pdf").is_file()
+    assert any((doc_dir / "images").glob("adjustment_invoice*_page-001.png"))
     root_dir = batch_dir / original["relative_path"]
     root_manifest = json.loads((root_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert root_manifest["xml_artifact"].endswith("_root.xml")
+    assert root_manifest["xml_artifact"] == f"{original['folder_name']}.xml"
     assert root_manifest["document_id"] == original["document_id"]
     assert root_manifest["folder_name"] == original["folder_name"]
     assert doc_manifest["folder_name"] == adjustment["folder_name"]
     assert original["folder_name"].startswith("tax_invoice")
     assert adjustment["folder_name"].startswith("adjustment_invoice")
-    assert any(root_dir.glob("tax_invoice*_root.pdf"))
-    assert any(root_dir.glob("tax_invoice*_root.xml"))
-    assert any((root_dir / "images").glob("tax_invoice*_root_page-001.png"))
+    assert (root_dir / f"{original['folder_name']}.pdf").is_file()
+    assert (root_dir / f"{original['folder_name']}.xml").is_file()
+    assert any((root_dir / "images").glob("tax_invoice*_page-001.png"))
     assert (batch_dir / "dataset_index.json").is_file()
     assert archive.is_file()
     assert archive.with_name(archive.stem + "-upload.zip").is_file()
     with zipfile.ZipFile(archive) as full_zip:
         full_names = set(full_zip.namelist())
-    original_manifest_path = "documents/" + original["folder_name"] + "/manifest.json"
-    adjustment_manifest_path = "documents/" + adjustment["folder_name"] + "/manifest.json"
+    original_manifest_path = "dataset/documents/" + original["folder_name"] + "/manifest.json"
+    adjustment_manifest_path = "dataset/documents/" + adjustment["folder_name"] + "/manifest.json"
     assert original_manifest_path in full_names
     assert adjustment_manifest_path in full_names
     with zipfile.ZipFile(archive.with_name(archive.stem + "-upload.zip")) as upload_zip:
@@ -262,8 +262,8 @@ def test_replacement_scenario_is_not_additive(tmp_path, monkeypatch):
 def test_short_filename_pattern_and_shared_adjustment_code():
     root_name = _short_document_base("adjustment_invoice", 7, "root")
     adjusted_name = _short_document_base("adjustment_invoice", 7, "adjusted")
-    assert root_name == "adjustment_invoice007_root"
-    assert adjusted_name == "adjustment_invoice007_adjusted"
+    assert root_name == "adjustment_invoice007"
+    assert adjusted_name == "adjustment_invoice007"
     assert _short_document_base("vat_invoice", 42) == "tax_invoice042"
     assert _short_document_base("replacement_invoice", 999) == "replacement_invoice999"
 
@@ -294,16 +294,18 @@ def test_combined_adjustment_xml_has_root_and_adjusted_nodes():
     assert root.find("Adjusted/SyntheticTaxDocument/DocumentId").text == "adjusted-1"
 
 
-def test_document_folder_collision_keeps_code_and_adds_folder_suffix(tmp_path):
-    from dataset_generator.batch_generator import _allocate_document_dir
+def test_document_folder_collision_allocates_new_three_digit_code(tmp_path, monkeypatch):
+    from dataset_generator import batch_generator
 
     documents_dir = tmp_path / "documents"
     documents_dir.mkdir()
-    first = _allocate_document_dir(documents_dir, "vat_invoice", 27)
-    second = _allocate_document_dir(documents_dir, "vat_invoice", 27)
+    monkeypatch.setattr(batch_generator.secrets, "randbelow", lambda upper: 99)
+    first = batch_generator._allocate_document_dir(documents_dir, "vat_invoice", 27)
+    second = batch_generator._allocate_document_dir(documents_dir, "vat_invoice", 27)
 
     assert first.name == "tax_invoice027"
-    assert second.name == "tax_invoice027__2"
+    assert second.name == "tax_invoice100"
+    assert len(second.name) == len("tax_invoice") + 3
 
 
 
