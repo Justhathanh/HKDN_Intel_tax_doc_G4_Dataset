@@ -120,17 +120,25 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
         expected_upload_paths = {item["input_path"] for item in upload_manifest["samples"]}
         assert names == expected_upload_paths | {"manifest.json"}
         assert all(path.startswith("inputs/") and len(Path(path).parts) == 3 for path in expected_upload_paths)
-        invoice_paths = [path for path in expected_upload_paths if path.startswith("inputs/vat-incoming-001/")]
+        document_ids = {item["document_id"] for item in upload_manifest["samples"]}
+        assert not any(document_id.startswith("DOC-") for document_id in document_ids)
+        assert "tax_invoice001" in document_ids
+        assert any(document_id.startswith("mixed") and document_id[5:].isdigit() for document_id in document_ids)
+        assert all(
+            Path(item["input_path"]).parts[1] == item["document_id"]
+            for item in upload_manifest["samples"]
+        )
+        invoice_paths = [path for path in expected_upload_paths if path.startswith("inputs/tax_invoice001/")]
         assert {Path(path).name for path in invoice_paths} == {
             "vat-incoming-001.xml", "vat-incoming-001.pdf",
             "vat-incoming-001_scan.pdf", "vat-incoming-001.png",
             "vat-incoming-001.jpg",
         }
-        layout_b_path = "inputs/vat-incoming-001/vat-incoming-001-layout-b.pdf"
+        layout_b_path = "inputs/tax_invoice001/vat-incoming-001-layout-b.pdf"
         assert layout_b_path in expected_upload_paths
         assert len({Path(path).parent for path in invoice_paths}) == 1
         assert layout_b_path in names
-        assert len({Path(path).parent for path in expected_upload_paths if path.startswith("inputs/vat-incoming-001/")}) == 1
+        assert len({Path(path).parent for path in expected_upload_paths if path.startswith("inputs/tax_invoice001/")}) == 1
         assert upload_manifest["dataset_id"] == out.name
         assert len(upload_manifest["samples"]) == len(rows)
         duplicate_sample = next(
@@ -139,7 +147,7 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
         )
         source_sample = next(
             item for item in upload_manifest["samples"]
-            if item["input_path"] == f"inputs/vat-incoming-001/vat-incoming-001.xml"
+            if item["input_path"] == f"inputs/tax_invoice001/vat-incoming-001.xml"
         )
         assert duplicate_sample["duplicate_of_sample_id"] == source_sample["sample_id"]
         pair_group = next(
@@ -174,11 +182,11 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
             "dataset/ground_truth/relationships.json",
             "dataset/ground_truth/pages.json",
         }.issubset(full_names)
-        assert "dataset/documents/vat-incoming-001/vat-incoming-001.xml" in full_names
-        assert "dataset/documents/vat-incoming-001/vat-incoming-001.pdf" in full_names
-        assert "dataset/documents/vat-incoming-001/vat-incoming-001.png" in full_names
-        assert "dataset/documents/vat-incoming-001/vat-incoming-001-layout-b.pdf" in full_names
-        assert any(name.startswith("dataset/mixed/mixed-") for name in full_names)
+        assert "dataset/documents/tax_invoice001/vat-incoming-001.xml" in full_names
+        assert "dataset/documents/tax_invoice001/vat-incoming-001.pdf" in full_names
+        assert "dataset/documents/tax_invoice001/vat-incoming-001.png" in full_names
+        assert "dataset/documents/tax_invoice001/vat-incoming-001-layout-b.pdf" in full_names
+        assert any(name.startswith("dataset/mixed/mixed") for name in full_names)
         assert "dataset/duplicate/DUP-001/DUP-001.xml" in full_names
         assert "dataset/duplicate/DUP-001/relationship.json" in full_names
         assert not any(name.startswith("dataset/files/") for name in full_names)
