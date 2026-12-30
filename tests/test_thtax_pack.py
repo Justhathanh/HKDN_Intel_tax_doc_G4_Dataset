@@ -244,7 +244,14 @@ def test_selected_core_types_export_pdf_png_xml_for_each_document(tmp_path):
     )
     rows = read_expected(out)
     selected_rows = [row for row in rows if row["case"] == "selected_core"]
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
 
+    assert manifest["selected_document_types"] == selected
+    assert manifest["input_contract"]["xml_mapping_version"] == "synthetic-tax-document-v1"
+    assert manifest["input_contract"]["xml_profiles"] == {
+        "sales_invoice": "synthetic-tax-document-v1",
+        "adjustment_invoice": "synthetic-tax-document-v1",
+    }
     assert {row["expected_document_type"] for row in selected_rows} == set(selected)
     assert not any(
         row["file"].startswith("documents/vat-incoming-")
