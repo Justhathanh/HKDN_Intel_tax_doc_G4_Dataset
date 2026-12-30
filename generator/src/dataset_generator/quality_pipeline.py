@@ -680,7 +680,7 @@ def create_deterministic_full_archive(batch_dir: Path) -> Path:
             if not image_path.is_file() or image_path.suffix.lower() not in {".jpg", ".jpeg", ".png"}:
                 continue
             suffix = image_path.suffix.lower()
-            match = re.search(r"page[_-]?(\\d+)", image_path.stem, flags=re.IGNORECASE)
+            match = re.search(r"page[_-]?(\d+)", image_path.stem, flags=re.IGNORECASE)
             page_no = int(match.group(1)) if match else 1
             image_name = (
                 f"{folder_name}{suffix}" if page_no == 1
