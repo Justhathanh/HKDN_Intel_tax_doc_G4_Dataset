@@ -904,11 +904,22 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
         writer.writerows(rows)
     hashes = {row["file"]: hashlib.sha256((files / row["file"]).read_bytes()).hexdigest() for row in rows}
     expected_csv_sha256 = hashlib.sha256((out / "expected.csv").read_bytes()).hexdigest()
+    xml_profiles = {}
+    if include_vat_baseline:
+        xml_profiles["vat_invoice"] = "tct-hdon-v1"
+    for type_key in (selected_types or []):
+        if type_key != "vat_invoice":
+            xml_profiles[type_key] = "synthetic-tax-document-v1"
     manifest_contract = {
         "extensions": ["pdf", "jpg", "jpeg", "png", "xml"],
         "max_file_bytes": 20 * 1024 * 1024,
         "max_pdf_pages": 30,
-        "xml_mapping_version": "tct-hdon-v1",
+        "xml_mapping_version": (
+            "tct-hdon-v1"
+            if set(xml_profiles.values()) <= {"tct-hdon-v1"}
+            else "multi-profile-internal-v1"
+        ),
+        "xml_profiles": xml_profiles,
         "xml_schema_legally_verified": False,
     }
     (out / "manifest.json").write_text(json.dumps(
