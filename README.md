@@ -1,6 +1,6 @@
 # THTAX Synthetic Tax Invoice Dataset Generator
 
-Repository tạo **bộ dữ liệu hóa đơn và chứng từ thuế giả lập** phục vụ phát triển, kiểm thử và nghiệm thu hệ thống THTAX. Trọng tâm ban đầu là **hóa đơn giá trị gia tăng (hóa đơn GTGT)**: tạo dữ liệu có cấu trúc, thể hiện hóa đơn gần với bố cục chứng từ thực tế, kèm Ground Truth và manifest để đối chiếu.
+Repository tạo **bộ dữ liệu hóa đơn và chứng từ thuế giả lập** phục vụ phát triển, kiểm thử và nghiệm thu hệ thống THTAX. Generator hiện có 8 profile Supported – Core: hóa đơn GTGT, hóa đơn bán hàng, hóa đơn điều chỉnh, hóa đơn thay thế, giấy nộp tiền NSNN, thông báo nghĩa vụ thuế 01/NVT, biên lai thu phí/lệ phí và chứng từ khấu trừ TNCN. Mỗi profile có canonical fields, validation, PDF/XML nội bộ, Ground Truth và manifest riêng.
 
 > **Chỉ dùng cho kiểm thử.** Tất cả dữ liệu trong repository là dữ liệu giả lập, không đại diện cho doanh nghiệp hay giao dịch thật và không có giá trị pháp lý. Bản thể hiện phải hiển thị watermark “DỮ LIỆU GIẢ LẬP - KHÔNG CÓ GIÁ TRỊ PHÁP LÝ”. Repository không phát hành hóa đơn, không tạo chữ ký số hợp lệ và không tạo mã xác thực/mã của cơ quan thuế.
 
@@ -8,7 +8,7 @@ Repository tạo **bộ dữ liệu hóa đơn và chứng từ thuế giả l�
 
 Repository chịu trách nhiệm:
 
-- Sinh hóa đơn GTGT và các loại chứng từ giả lập được bật trong registry.
+- Sinh 8 profile Supported – Core hiện có: VAT invoice, sales invoice, adjustment invoice, replacement invoice, state-budget payment, tax notice 01/NVT, fee receipt và PIT withholding certificate.
 - Giữ dữ liệu nhất quán giữa bản thể hiện PDF, dữ liệu canonical, Ground Truth và manifest.
 - Sinh các tình huống hợp lệ, sai dữ liệu nghiệp vụ và file lỗi để kiểm thử ingestion.
 - Xuất dữ liệu theo từng chứng từ hoặc theo batch; hỗ trợ Full Dataset và Upload Dataset.
@@ -43,7 +43,25 @@ Hóa đơn GTGT mẫu được tổ chức theo các vùng thông tin chính:
 
 Các trường có điều kiện phải được mô hình hóa theo đúng trường hợp áp dụng; không mặc định mọi hóa đơn đều phải có chữ ký số người mua hoặc mã cơ quan thuế.
 
-### 2.3. Nguyên tắc dữ liệu
+### 2.4. Các profile chứng từ Supported – Core
+
+| Profile | Phạm vi generator | Contract chính |
+|---|---|---|
+| `vat_invoice` | Hóa đơn GTGT | Bên bán/mua, dòng hàng, thuế suất, tổng tiền và định danh hóa đơn. |
+| `sales_invoice` | Hóa đơn bán hàng 02/BH cho phương pháp tính thuế trực tiếp | Định danh hóa đơn, người bán, người mua khi có, hàng hóa/dịch vụ, phương pháp tính thuế và tổng tiền. |
+| `adjustment_invoice` | Hóa đơn điều chỉnh VAT hoặc bán hàng | ID hóa đơn gốc, số/ký hiệu/ngày gốc, lý do, chiều tăng/giảm, delta có dấu và trạng thái sau điều chỉnh. |
+| `replacement_invoice` | Hóa đơn thay thế | ID hóa đơn gốc, số/ký hiệu/ngày gốc, lý do và tổng tiền thay thế độc lập. |
+| `state_budget_payment` | Giấy nộp tiền NSNN mẫu 02 / C1-02/NS | Người nộp, người nộp thay, Kho bạc, cơ quan thu, phương thức, chương/tiểu mục, kỳ thuế và khoản nộp. |
+| `tax_notice` | Thông báo nghĩa vụ thuế 01/NVT | Cơ quan thuế, người nộp thuế, số thông báo, nghĩa vụ thuế, tổng phải nộp và hạn nộp. |
+| `fee_receipt` | Biên lai điện tử EBL02 | Đơn vị thu, người nộp, loại phí/lệ phí, số biên lai, số tiền và số tiền bằng chữ. |
+| `pit_withholding` | Chứng từ khấu trừ TNCN 03/TNCN | Đơn vị khấu trừ, cá nhân nhận, kỳ/loại thu nhập, thu nhập chịu thuế, khoản giảm trừ và thuế đã khấu trừ. |
+
+`non_tax_document` vẫn là `planned`, không thuộc 8 profile Core hiện có.
+
+Supported – Core chỉ xác nhận khả năng sinh dữ liệu tổng hợp và vượt qua contract nội bộ. XML hiện dùng `thtax-synthetic-internal-v1`, chưa phải XSD thuế chính thức; không tạo chữ ký số thật, mã xác thực cơ quan thuế hoặc xác nhận thanh toán/Kho bạc.
+
+### 2.5. Nguyên tắc dữ liệu
+
 
 - PDF, XML nội bộ, canonical data, Ground Truth và manifest của cùng một chứng từ phải liên kết với cùng một nguồn dữ liệu chuẩn.
 - Dữ liệu người bán/người mua, dòng hàng, số lượng, đơn giá, thuế suất và tổng tiền phải nhất quán về mặt tính toán.
@@ -51,7 +69,7 @@ Các trường có điều kiện phải được mô hình hóa theo đúng tr�
 - Mẫu hợp lệ và mẫu lỗi phải có trạng thái/nhãn rõ ràng; không trộn mẫu lỗi vào tập dữ liệu hợp lệ.
 - Dữ liệu định danh, mã số thuế và thông tin doanh nghiệp đều là dữ liệu giả lập.
 
-### 2.4. Giới hạn pháp lý và schema
+### 2.6. Giới hạn pháp lý và schema
 
 PDF là **bản thể hiện giả lập phục vụ kiểm thử**, không phải hóa đơn điện tử được phát hành hợp pháp. XML hiện tại là định dạng nội bộ phục vụ kiểm thử tích hợp; chưa được xác nhận là schema XML hóa đơn điện tử chính thức. Không được mô tả XML là hợp lệ theo chuẩn cơ quan thuế nếu chưa có schema chính thức, phiên bản, nguồn và kiểm thử tương ứng.
 
@@ -130,7 +148,7 @@ python -m dataset_generator.cli
 
 CLI lần lượt hỏi:
 
-1. Loại chứng từ (`vat_invoice` hoặc `all`).
+1. Loại chứng từ (`vat_invoice` hoặc `all` để tạo tất cả profile Supported – Core).
 2. Số lượng chứng từ hợp lệ cho mỗi loại.
 3. Có tạo thêm mẫu lỗi nghiệp vụ và file lỗi không.
 4. Có đóng gói kết quả thành ZIP không.
@@ -150,14 +168,14 @@ Một số tham số thường dùng:
 
 | Tham số | Ý nghĩa |
 |---|---|
-| `--document-type` | Loại chứng từ; mặc định `vat_invoice`, có thể dùng `all` |
+| `--document-type` | Loại chứng từ; mặc định `vat_invoice`, `all` tạo tất cả profile Supported – Core |
 | `--count` | Số chứng từ hợp lệ cho mỗi loại |
 | `--seed` | Seed để tái lập dữ liệu |
 | `--output` | Thư mục đầu ra |
 | `--include-negative` | Tạo thêm mẫu lỗi nghiệp vụ và file lỗi |
 | `--zip` | Đóng gói thư mục kết quả thành ZIP |
 | `--name` | Tên thư mục và file ZIP |
-| `--allow-unverified` | Cho phép sinh loại chứng từ đang cần rà soát; chỉ dùng làm dữ liệu tham khảo |
+| `--allow-unverified` | Chỉ dành cho profile tương lai còn `needs_review`; không cần cho 8 loại Supported – Core hiện tại |
 
 Ví dụ tạo các loại chứng từ đủ điều kiện:
 
@@ -165,7 +183,7 @@ Ví dụ tạo các loại chứng từ đủ điều kiện:
 python -m dataset_generator.cli --document-type all --count 3 --seed 100 --zip --output datasets/samples
 ```
 
-Loại chứng từ có trạng thái `needs_review` chỉ được sinh khi truyền `--allow-unverified`. Việc generator tạo được một loại chứng từ không đồng nghĩa loại đó đã được xác minh pháp lý hoặc schema.
+Lệnh `all` tạo 8 loại đang có trạng thái `supported`; loại `non_tax_document` vẫn `planned` nên bị loại khỏi lựa chọn. Trạng thái Supported – Core xác nhận contract generator nội bộ, không đồng nghĩa chứng từ đã được phát hành hợp pháp hoặc XML đã được xác minh theo schema chính thức.
 
 Kết quả mặc định được lưu dưới:
 
