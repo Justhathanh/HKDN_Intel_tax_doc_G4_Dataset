@@ -919,7 +919,11 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
             if set(xml_profiles.values()) <= {"tct-hdon-v1"}
             else "multi-profile-internal-v1"
         ),
-        "xml_profiles": xml_profiles,
+        **(
+            {"xml_profiles": xml_profiles}
+            if set(xml_profiles.values()) - {"tct-hdon-v1"}
+            else {}
+        ),
         "xml_schema_legally_verified": False,
     }
     (out / "manifest.json").write_text(json.dumps(
