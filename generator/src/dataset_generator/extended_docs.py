@@ -424,7 +424,15 @@ def render_extended_pdf(doc: ExtendedDocument, path: Path):
     # Khối tham chiếu riêng cho Hóa đơn điều chỉnh / thay thế
     if doc.document_type in ("adjustment_invoice", "replacement_invoice"):
         ref_box = Table(
-            [[Paragraph(f"<b>Thông tin tham chiếu hóa đơn gốc:</b> {doc.metadata.get('reason', '')}", normal)]],
+            [[Paragraph(
+                f"<b>Hóa đơn gốc:</b> {doc.metadata.get('reference_series', '')}-"
+                f"{doc.metadata.get('reference_invoice_number', '')}"
+                f"<br/><b>Ngày hóa đơn gốc:</b> "
+                f"{format_vn_date(doc.metadata.get('reference_issue_date', doc.issue_date))}"
+                f"<br/><b>Mã tài liệu gốc:</b> {doc.metadata.get('references_document_id', '')}"
+                f"<br/><b>Lý do:</b> {doc.metadata.get('reason', '')}",
+                normal,
+            )]],
             colWidths=[180 * mm],
         )
         ref_box.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.7, colors.HexColor("#dd6b20")), ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#fffaf0")), ("PADDING", (0, 0), (-1, -1), 5)]))
@@ -434,7 +442,22 @@ def render_extended_pdf(doc: ExtendedDocument, path: Path):
     tax_issuer = f"<b>Mã số thuế:</b> {doc.issuer_tax_code}<br/>" if doc.issuer_tax_code else ""
     tax_recip = f"<b>Mã số thuế:</b> {doc.recipient_tax_code}<br/>" if doc.recipient_tax_code else ""
     meta_line = ""
-    if doc.document_type == "state_budget_payment":
+    if doc.document_type == "sales_invoice":
+        meta_line = (
+            f"<br/><b>Phương pháp tính thuế:</b> {doc.metadata['tax_method']}"
+            f" &nbsp;|&nbsp; <b>Thanh toán:</b> {doc.metadata['payment_method']}"
+        )
+    elif doc.document_type == "adjustment_invoice":
+        meta_line = (
+            f"<br/><b>Chiều điều chỉnh:</b> {doc.metadata['adjustment_direction']}"
+            f" &nbsp;|&nbsp; <b>Hóa đơn gốc:</b> {doc.metadata['root_invoice_type']}"
+        )
+    elif doc.document_type == "replacement_invoice":
+        meta_line = (
+            f"<br/><b>Phương thức:</b> Thay thế toàn bộ hóa đơn gốc"
+            f" &nbsp;|&nbsp; <b>Loại hóa đơn gốc:</b> {doc.metadata['root_invoice_type']}"
+        )
+    elif doc.document_type == "state_budget_payment":
         meta_line = (
             f"<br/><b>Người nộp:</b> {doc.metadata['taxpayer_name']}"
             f" &nbsp;|&nbsp; <b>MST:</b> {doc.metadata['taxpayer_tax_code']}"
