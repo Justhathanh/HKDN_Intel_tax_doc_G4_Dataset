@@ -25,7 +25,9 @@ def _write_extended_cli_sample(
 ) -> None:
     """Write a complete extended sample, linking adjustment/replacement to a real source."""
     document = create_extended_document(document_type, seed=seed)
-    document_dir = batch_dir / document.document_id
+    documents_dir = batch_dir / "documents"
+    documents_dir.mkdir(parents=True, exist_ok=True)
+    document_dir = documents_dir / document.document_id
 
     if document_type not in {"adjustment_invoice", "replacement_invoice"}:
         validation_errors = validate_extended_document(document)
@@ -129,7 +131,7 @@ def _write_extended_cli_sample(
             f"{document_type} validation failed: " + "; ".join(dependent_errors)
         )
 
-    source_dir = batch_dir / source_invoice.document_id
+    source_dir = documents_dir / source_invoice.document_id
     write_bundle(source_invoice, source_dir)
     add_xml_and_refresh_manifest(source_dir, filename="source_invoice.xml")
 
