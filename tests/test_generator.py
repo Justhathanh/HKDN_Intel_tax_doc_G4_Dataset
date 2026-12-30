@@ -240,7 +240,7 @@ def test_cli_all_exports_eight_core_types_to_document_folders_and_zip(tmp_path: 
         assert any(name.endswith("vat_invoice.xml") for name in names)
         assert any(name.endswith("adjustment_invoice_scenario.xml") for name in names)
         assert any(name.endswith("replacement_invoice_scenario.xml") for name in names)
-        assert not any(name.endswith("ground_truth.json") for name in names) is False
+        assert any(name.endswith("ground_truth.json") for name in names)
 
 
 @pytest.mark.parametrize("document_type", ["adjustment_invoice", "replacement_invoice"])
