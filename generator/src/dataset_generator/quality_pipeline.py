@@ -669,7 +669,7 @@ def create_deterministic_full_archive(batch_dir: Path) -> Path:
         if page_mapping_path.is_file():
             page_mapping = json.loads(page_mapping_path.read_text(encoding="utf-8"))
             mapped_images = [
-                image_root / artifact
+                document_dir / artifact
                 for page in page_mapping.get("pages", [])
                 for artifact in page.get("artifacts", [])
             ]
