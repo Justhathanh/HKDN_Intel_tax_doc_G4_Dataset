@@ -711,6 +711,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
                 logical_id = f"{type_key}-selected-{direction}-{index + 1:03d}"
                 pdf_rel = f"documents/{logical_id}/{logical_id}.pdf"
                 png_rel = f"documents/{logical_id}/{logical_id}.png"
+                jpg_rel = f"documents/{logical_id}/{logical_id}.jpg"
                 xml_rel = f"documents/{logical_id}/{logical_id}.xml"
 
                 render_extended_pdf(document, path_of(pdf_rel))
@@ -719,9 +720,13 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
                         raise RuntimeError(f"Generated PDF has no pages: {pdf_rel}")
                     pixmap = rendered[0].get_pixmap(matrix=pymupdf.Matrix(2, 2), alpha=False)
                     pixmap.save(path_of(png_rel))
+                    pixmap.save(path_of(jpg_rel))
                 path_of(xml_rel).write_bytes(extended_xml(canonical))
 
-                for rel, layout in ((pdf_rel, "PDF"), (png_rel, "PNG"), (xml_rel, "XML")):
+                for rel, layout in (
+                    (pdf_rel, "PDF"), (png_rel, "PNG"),
+                    (jpg_rel, "JPG"), (xml_rel, "XML"),
+                ):
                     record(
                         rel,
                         "selected_core",
