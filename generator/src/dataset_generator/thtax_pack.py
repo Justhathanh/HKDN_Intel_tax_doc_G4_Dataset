@@ -492,8 +492,13 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
         ]
         if not selected_types or invalid_types:
             raise ValueError(f"Loại chứng từ không hợp lệ hoặc chưa supported: {invalid_types or selected_types}")
-    selected_label = "-".join(sorted(selected_types or ["legacy-acceptance"]))
-    name = f"thtax-{company['id']}-seed{seed}-n{count}-{selected_label}"
+    # Keep the directory name Windows-safe. The full selection is recorded in manifest.json.
+    selection_key = ",".join(sorted(selected_types or ["legacy-acceptance"]))
+    config_digest = hashlib.sha256(
+        f"{company['id']}|{seed}|{count}|{selection_key}".encode("utf-8")
+    ).hexdigest()[:10]
+    company_slug = re.sub(r"[^A-Za-z0-9_-]+", "-", str(company["id"])).strip("-_")[:20] or "company"
+    name = f"thtax-{company_slug}-s{seed}-n{count}-{config_digest}"
     out = Path(output_root) / name
     if out.exists():
         shutil.rmtree(out)
