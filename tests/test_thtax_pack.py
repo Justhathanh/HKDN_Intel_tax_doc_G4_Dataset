@@ -39,8 +39,14 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
     assert {row["file"] for row in rows} == set(manifest["files"])
     assert all((out / "files" / row["file"]).is_file() for row in rows)
 
-    assert (out / "files" / "image/incoming-001.png").is_file()
-    assert (out / "files" / "image/incoming-001.jpg").is_file()
+    invoice_dir = out / "files" / "documents/vat-incoming-001"
+    assert {path.name for path in invoice_dir.iterdir()} == {
+        "vat-incoming-001.xml", "vat-incoming-001.pdf",
+        "vat-incoming-001_b.pdf", "vat-incoming-001_scan.pdf",
+        "vat-incoming-001.png", "vat-incoming-001.jpg",
+    }
+    modality_rows = [row for row in rows if row["file"].startswith("documents/vat-incoming-001/")]
+    assert len({json.dumps(json.loads(row["ground_truth_json"]), sort_keys=True) for row in modality_rows}) == 1
     assert (out / "files" / "boundary/size-20MiB.pdf").stat().st_size == 20 * 1024 * 1024
     assert (out / "files" / "unsafe/over-20MiB.pdf").stat().st_size == 20 * 1024 * 1024 + 1
     with pymupdf.open(out / "files" / "boundary/pages-30.pdf") as boundary_pdf:
@@ -79,7 +85,7 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
 
     duplicate = next(row for row in rows if row["case"] == "duplicate")
     assert duplicate["expected_triage"] == "DUPLICATE"
-    assert duplicate["duplicate_of"] == "xml/incoming-001.xml"
+    assert duplicate["duplicate_of"] == "documents/vat-incoming-001/vat-incoming-001.xml"
 
     invalid_rows = [row for row in rows if row["case"].startswith("business_invalid_")]
     assert {row["expected_error"] for row in invalid_rows} == {
@@ -105,12 +111,17 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
     upload = tmp_path / f"{out.name}-upload.zip"
     with zipfile.ZipFile(upload) as archive:
         names = set(archive.namelist())
-        expected_upload_paths = {
-            f"inputs/{row['sample_id']}{Path(row['file']).suffix.lower()}"
-            for row in rows
-        }
-        assert names == expected_upload_paths | {"manifest.json"}
         upload_manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+        expected_upload_paths = {item["input_path"] for item in upload_manifest["samples"]}
+        assert names == expected_upload_paths | {"manifest.json"}
+        assert all(path.startswith("inputs/") and len(Path(path).parts) == 3 for path in expected_upload_paths)
+        invoice_paths = [path for path in expected_upload_paths if path.startswith("inputs/vat-incoming-001/")]
+        assert {Path(path).name for path in invoice_paths} == {
+            "vat-incoming-001.xml", "vat-incoming-001.pdf",
+            "vat-incoming-001_b.pdf", "vat-incoming-001_scan.pdf",
+            "vat-incoming-001.png", "vat-incoming-001.jpg",
+        }
+        assert len({Path(path).parent for path in invoice_paths}) == 1
         assert upload_manifest["dataset_id"] == out.name
         assert len(upload_manifest["samples"]) == len(rows)
         duplicate_sample = next(
@@ -119,7 +130,7 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
         )
         source_sample = next(
             item for item in upload_manifest["samples"]
-            if item["input_path"] == f"inputs/{next(row['sample_id'] for row in rows if row['file'] == duplicate['duplicate_of'])}{Path(duplicate['duplicate_of']).suffix.lower()}"
+            if item["input_path"] == f"inputs/vat-incoming-001/vat-incoming-001.xml"
         )
         assert duplicate_sample["duplicate_of_sample_id"] == source_sample["sample_id"]
         pair_group = next(
@@ -144,7 +155,23 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
     full_archive = out.with_suffix(".zip")
     with zipfile.ZipFile(full_archive) as archive:
         full_names = set(archive.namelist())
-    assert {"expected.csv", "manifest.json", "validation_report.json"}.issubset(full_names)
+        assert "dataset/manifest.json" in full_names
+        assert "dataset/dataset_index.csv" in full_names
+        assert "dataset/validation_report.json" in full_names
+        assert {
+            "dataset/ground_truth/documents.json",
+            "dataset/ground_truth/fields.json",
+            "dataset/ground_truth/classification.json",
+            "dataset/ground_truth/relationships.json",
+            "dataset/ground_truth/pages.json",
+        }.issubset(full_names)
+        assert "dataset/documents/vat-incoming-001/vat-incoming-001.xml" in full_names
+        assert "dataset/documents/vat-incoming-001/vat-incoming-001.pdf" in full_names
+        assert "dataset/documents/vat-incoming-001/vat-incoming-001.png" in full_names
+        assert any(name.startswith("dataset/mixed/mixed-") for name in full_names)
+        assert "dataset/duplicate/DUP-001/DUP-001.xml" in full_names
+        assert "dataset/duplicate/DUP-001/relationship.json" in full_names
+        assert not any(name.startswith("dataset/files/") for name in full_names)
 
 
 def test_same_seed_reproduces_expected_values(tmp_path):
