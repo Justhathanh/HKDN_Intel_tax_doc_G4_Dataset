@@ -154,7 +154,8 @@ def test_g4t83_cli_validation_and_zip_output(tmp_path: Path):
     assert res_core.returncode == 0, res_core.stderr
     sales_dir = tmp_path / "sales-invoice-core"
     assert (tmp_path / "sales-invoice-core.zip").is_file()
-    sales_bundle = next(sales_dir.iterdir())
+    sales_documents = sales_dir / "documents"
+    sales_bundle = next(sales_documents.iterdir())
     assert (sales_bundle / "canonical.json").is_file()
     assert (sales_bundle / "ground_truth.json").is_file()
     assert (sales_bundle / "document.pdf").is_file()
@@ -183,8 +184,63 @@ def test_g4t83_cli_validation_and_zip_output(tmp_path: Path):
     assert res_ok.returncode == 0, res_ok.stderr
     vat_dir = tmp_path / "vat-invoice-core"
     assert (tmp_path / "vat-invoice-core.zip").is_file()
-    assert any(vat_dir.glob("*/canonical.json"))
+    vat_bundles = list((vat_dir / "documents").glob("*/canonical.json"))
+    assert len(vat_bundles) == 1
+    vat_bundle = vat_bundles[0].parent
+    assert (vat_bundle / "vat_invoice.xml").is_file()
 
+
+
+def test_cli_all_exports_eight_core_types_to_document_folders_and_zip(tmp_path: Path):
+    import zipfile
+
+    result = subprocess.run(
+        [
+            sys.executable, "-m", "dataset_generator.cli",
+            "--document-type", "all",
+            "--count", "1",
+            "--seed", "20261230",
+            "--name", "all-core",
+            "--output", str(tmp_path),
+            "--zip",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+    batch_dir = tmp_path / "all-core"
+    documents_dir = batch_dir / "documents"
+    canonical_paths = list(documents_dir.rglob("canonical.json"))
+    canonical = [
+        json.loads(path.read_text(encoding="utf-8"))
+        for path in canonical_paths
+    ]
+    core_types = {
+        "vat_invoice", "sales_invoice", "adjustment_invoice",
+        "replacement_invoice", "state_budget_payment", "tax_notice",
+        "fee_receipt", "pit_withholding",
+    }
+    assert core_types.issubset({doc["document_type"] for doc in canonical})
+    assert len(canonical_paths) == len({doc["document_id"] for doc in canonical})
+
+    for canonical_path in canonical_paths:
+        folder = canonical_path.parent
+        assert (folder / "document.pdf").is_file()
+        assert (folder / "ground_truth.json").is_file()
+        manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+        xml_artifact = manifest["xml_artifact"]
+        assert (folder / xml_artifact).is_file()
+
+    zip_path = tmp_path / "all-core.zip"
+    assert zip_path.is_file()
+    with zipfile.ZipFile(zip_path) as archive:
+        names = archive.namelist()
+        assert any(name.startswith("documents/") for name in names)
+        assert any(name.endswith("vat_invoice.xml") for name in names)
+        assert any(name.endswith("adjustment_invoice_scenario.xml") for name in names)
+        assert any(name.endswith("replacement_invoice_scenario.xml") for name in names)
+        assert not any(name.endswith("ground_truth.json") for name in names) is False
 
 
 @pytest.mark.parametrize("document_type", ["adjustment_invoice", "replacement_invoice"])
