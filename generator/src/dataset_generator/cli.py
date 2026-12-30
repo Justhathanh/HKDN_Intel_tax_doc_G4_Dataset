@@ -7,6 +7,8 @@ from .extended_docs import create_extended_document, write_extended_bundle
 from .factory import create_sample_invoice
 from .registry import DOCUMENT_TYPE_REGISTRY, get_document_type
 from .validation import validate_invoice
+from .extended_validation import validate_extended_document
+from .bundle_tools import add_xml_and_refresh_manifest
 
 
 def main():
@@ -145,10 +147,21 @@ def main():
             ext_seed = args.seed + (idx + 1) * 100 + i
             ext_doc = create_extended_document(ext_type, seed=ext_seed)
 
+            validation_errors = validate_extended_document(ext_doc)
+            if validation_errors:
+                raise SystemExit(
+                    f"{ext_type} validation failed: " + "; ".join(validation_errors)
+                )
+
+            document_dir = batch_dir / ext_doc.document_id
             write_extended_bundle(
                 ext_doc,
-                batch_dir / ext_doc.document_id,
+                document_dir,
                 seed=ext_seed,
+            )
+            add_xml_and_refresh_manifest(
+                document_dir,
+                filename=f"{ext_type}.xml",
             )
 
             print(
