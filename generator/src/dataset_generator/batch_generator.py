@@ -5,7 +5,7 @@ import json
 import secrets
 import shutil
 import uuid
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -463,6 +463,12 @@ def create_batch(
                                 "related_document_type": type_key,
                             },
                         })
+
+                    # A dependent invoice cannot predate the invoice it references.
+                    source_issue_date = date.fromisoformat(original.issue_date)
+                    dependent_issue_date = date.fromisoformat(doc.issue_date)
+                    if dependent_issue_date <= source_issue_date:
+                        doc.issue_date = (source_issue_date + timedelta(days=1)).isoformat()
 
                     # Preserve identical seller/buyer parties across the linked documents.
                     doc.issuer_name = original_seller.name
