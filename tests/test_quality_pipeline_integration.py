@@ -49,12 +49,15 @@ def test_create_batch_integrates_quality_pipeline_and_upload_manifest(tmp_path, 
     assert all((document_dir / artifact).is_file()
                for page in page_data["pages"] for artifact in page["artifacts"])
 
-    duplicate_dirs = list((batch_dir / "duplicate").glob("duplicate*"))
+    duplicate_dirs = list((batch_dir / "duplicate").glob("DUP-*"))
     assert len(duplicate_dirs) == 1
     duplicate_relation = json.loads(
         (duplicate_dirs[0] / "relationship.json").read_text(encoding="utf-8")
     )
     assert duplicate_relation["duplicate_of_document_id"] == document["document_id"]
+    assert duplicate_relation["sample_id"] == "DUP-001"
+    duplicate_artifacts = [path for path in duplicate_dirs[0].iterdir() if path.is_file() and path.name != "relationship.json"]
+    assert [path.name for path in duplicate_artifacts] == ["DUP-001.pdf"]
 
     report = json.loads((batch_dir / "quality_report.json").read_text(encoding="utf-8"))
     assert report["status"] == "passed"
