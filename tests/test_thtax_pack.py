@@ -230,3 +230,58 @@ def test_same_seed_reproduces_expected_values(tmp_path):
     second_expected = (out / "expected.csv").read_bytes()
 
     assert first_expected == second_expected
+
+
+
+def test_selected_core_types_export_pdf_png_xml_for_each_document(tmp_path):
+    selected = ["sales_invoice", "adjustment_invoice"]
+    out = build_pack(
+        COMPANY,
+        tmp_path,
+        count=1,
+        seed=29,
+        selected_types=selected,
+    )
+    rows = read_expected(out)
+    selected_rows = [row for row in rows if row["case"] == "selected_core"]
+
+    assert {row["expected_document_type"] for row in selected_rows} == set(selected)
+    grouped = {}
+    for row in selected_rows:
+        grouped.setdefault(Path(row["file"]).parent.as_posix(), set()).add(
+            Path(row["file"]).suffix.lower()
+        )
+    assert len(grouped) == len(selected) * 2  # incoming + outgoing
+    assert all(formats == {".pdf", ".png", ".xml"} for formats in grouped.values())
+
+    for folder, formats in grouped.items():
+        folder_path = out / "files" / folder
+        assert {path.suffix.lower() for path in folder_path.iterdir()} == formats
+        pdf_path = next(folder_path.glob("*.pdf"))
+        png_path = next(folder_path.glob("*.png"))
+        xml_path = next(folder_path.glob("*.xml"))
+        assert pdf_path.stat().st_size > 0
+        assert png_path.stat().st_size > 0
+        assert ET.parse(xml_path).getroot().tag == "SyntheticTaxDocument"
+
+    with zipfile.ZipFile(out.with_suffix(".zip")) as archive:
+        names = set(archive.namelist())
+        for document in json.loads(
+            archive.read("dataset/ground_truth/documents.json").decode("utf-8")
+        ):
+            paths = document["artifacts"]
+            if any("/sales_invoice" in path or "/adjustment_invoice" in path for path in paths):
+                assert {Path(path).suffix.lower() for path in paths} == {".pdf", ".png", ".xml"}
+                assert all(f"dataset/{path}" in names for path in paths)
+
+    with zipfile.ZipFile(tmp_path / f"{out.name}-upload.zip") as archive:
+        manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+        selected_uploads = [
+            item for item in manifest["samples"]
+            if item["sample_id"] in {row["sample_id"] for row in selected_rows}
+        ]
+        assert len(selected_uploads) == len(selected) * 2 * 3
+        assert all(
+            Path(item["input_path"]).suffix.lower() in {".pdf", ".png", ".xml"}
+            for item in selected_uploads
+        )
