@@ -28,7 +28,21 @@ The current THTAX upload contract accepts `.pdf`, `.jpg`, `.jpeg`, `.png` and `.
 
 The current XML mapping identifier is `tct-hdon-v1`. This identifies the parser mapping used by the test profile; it does not certify the XML as an official, legally verified tax schema.
 
-## 3. Required scenario matrix
+## 3. Explicit Core type selection and modalities
+
+The Streamlit THTAX Acceptance page must expose a multi-select of registry entries whose status is `supported`, equivalent to the General page. The user explicitly selects document types and the count per type/direction; the generator must not randomly choose which document types appear.
+
+For every selected non-VAT Core type, create each logical document from one canonical record and export all three input modalities into its own document folder:
+
+- `<document-id>.pdf`
+- `<document-id>.png`
+- `<document-id>.xml`
+
+The three artifacts must share the same document ID, canonical values and Ground Truth. Generate both incoming and outgoing examples against the selected company's tax identity. VAT Invoice remains the fixed acceptance baseline and already includes PDF, PNG, XML plus its scan/layout variants.
+
+For extended profiles, XML is an internal synthetic interchange representation with `schema_verified=false`. It is not an official tax XML schema and must not be represented as guaranteed parser-compatible with the current THTAX XML mapping.
+
+## 4. Required scenario matrix
 
 | Dimension | Required sample cases | Expected label |
 |---|---|---|
