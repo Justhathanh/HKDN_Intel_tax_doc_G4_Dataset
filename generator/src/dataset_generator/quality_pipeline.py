@@ -305,7 +305,7 @@ def build_duplicate_sample(batch_dir: Path, code: int = 1) -> dict[str, Any] | N
             manifest = json.loads((document_dir / "manifest.json").read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
-        if manifest.get("validation_status") not in {"valid_synthetic", "reference_unverified_synthetic"}:
+        if manifest.get("validation_status") not in {"valid_synthetic", "reference_unverified_synthetic", "core_synthetic_passed"}:
             continue
         pdfs = [
             path for path in document_dir.glob("*.pdf")
