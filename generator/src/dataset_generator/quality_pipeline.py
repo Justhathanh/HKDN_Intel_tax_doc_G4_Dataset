@@ -393,8 +393,23 @@ def write_ground_truth_catalogs(batch_dir: Path, mixed_manifest: dict[str, Any] 
             "document_label": gt.get("document_label"),
         })
         relation = gt.get("relationships") or {}
-        if relation:
-            relationships.append({"document_id": doc_id, **relation})
+        if isinstance(relation, dict):
+            if relation:
+                relationships.append({"document_id": doc_id, **relation})
+        elif isinstance(relation, list):
+            for relation_item in relation:
+                if isinstance(relation_item, dict):
+                    relationships.append({"document_id": doc_id, **relation_item})
+                elif relation_item not in (None, ""):
+                    relationships.append({
+                        "document_id": doc_id,
+                        "relationship_description": str(relation_item),
+                    })
+        elif relation not in (None, ""):
+            relationships.append({
+                "document_id": doc_id,
+                "relationship_description": str(relation),
+            })
         page_data = gt.get("pages")
         if page_data:
             pages.append(page_data)
@@ -438,8 +453,26 @@ def write_ground_truth_catalogs(batch_dir: Path, mixed_manifest: dict[str, Any] 
                     "page_end": item["page_end"],
                 })
             relation = mixed_gt.get("relationships") or {}
-            if relation:
-                relationships.append({"document_id": item["document_id"], **relation})
+            if isinstance(relation, dict):
+                if relation:
+                    relationships.append({"document_id": item["document_id"], **relation})
+            elif isinstance(relation, list):
+                for relation_item in relation:
+                    if isinstance(relation_item, dict):
+                        relationships.append({
+                            "document_id": item["document_id"],
+                            **relation_item,
+                        })
+                    elif relation_item not in (None, ""):
+                        relationships.append({
+                            "document_id": item["document_id"],
+                            "relationship_description": str(relation_item),
+                        })
+            elif relation not in (None, ""):
+                relationships.append({
+                    "document_id": item["document_id"],
+                    "relationship_description": str(relation),
+                })
             validations.append({
                 "document_id": item["document_id"],
                 "expected_errors": mixed_gt.get("expected_validation_errors", []),
