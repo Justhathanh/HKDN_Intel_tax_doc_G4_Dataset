@@ -32,7 +32,6 @@ FORBIDDEN_UPLOAD_NAMES = {
     "canonical.json",
     "ground_truth.json",
     "expected.csv",
-    "manifest.json",
     "batch_manifest.json",
     "validation_report.json",
     "dataset_index.json",
@@ -269,12 +268,14 @@ def build_mixed_sample(
             "ground_truth": gt,
         })
 
+    with pymupdf.open(output_pdf) as merged_pdf:
+        page_count = merged_pdf.page_count
     manifest = {
         "sample_id": f"MIXED-{code:03d}",
         "file": output_pdf.name,
         "sha256": sha256_file(output_pdf),
         "bytes": output_pdf.stat().st_size,
-        "page_count": len(pymupdf.open(output_pdf)),
+        "page_count": page_count,
         "components": public_components,
         "expected_outcome": "multiple_logical_documents_in_one_input",
         "synthetic": True,
@@ -344,6 +345,7 @@ def write_ground_truth_catalogs(batch_dir: Path, mixed_manifest: dict[str, Any] 
     root = batch_dir / "ground_truth"
     root.mkdir(parents=True, exist_ok=True)
     documents, fields, classifications, validations, relationships, pages = [], [], [], [], [], []
+    duplicates: list[dict[str, Any]] = []
 
     for gt_path in sorted((batch_dir / "documents").rglob("ground_truth.json")):
         try:
@@ -430,6 +432,7 @@ def write_ground_truth_catalogs(batch_dir: Path, mixed_manifest: dict[str, Any] 
         })
     for rel_path in sorted((batch_dir / "duplicate").glob("duplicate*/relationship.json")) if (batch_dir / "duplicate").exists() else []:
         relation = json.loads(rel_path.read_text(encoding="utf-8"))
+        duplicates.append(relation)
         index_rows.append({
             "sample_kind": "duplicate",
             "sample_id": relation["sample_id"],
@@ -438,6 +441,7 @@ def write_ground_truth_catalogs(batch_dir: Path, mixed_manifest: dict[str, Any] 
             "relative_path": rel_path.parent.relative_to(batch_dir).as_posix(),
             "expected_outcome": relation["expected_outcome"],
         })
+    _write_json(root / "duplicates.json", duplicates)
     with (batch_dir / "dataset_index.csv").open("w", newline="", encoding="utf-8-sig") as handle:
         writer = csv.DictWriter(
             handle,
@@ -454,6 +458,7 @@ def write_ground_truth_catalogs(batch_dir: Path, mixed_manifest: dict[str, Any] 
         "relationships": len(relationships),
         "pages": len(pages),
         "mixed_documents": len(mixed_documents),
+        "duplicates": len(duplicates),
         "index_rows": len(index_rows),
     }
 
@@ -467,7 +472,9 @@ def _upload_sources(batch_dir: Path) -> list[Path]:
         for path in sorted(root.rglob("*")):
             if not path.is_file() or path.suffix.lower() not in INPUT_EXTENSIONS:
                 continue
-            if path.name in FORBIDDEN_UPLOAD_NAMES:
+            if path.name in FORBIDDEN_UPLOAD_NAMES or path.name.endswith("_scan.pdf"):
+                continue
+            if "images" in path.relative_to(root).parts:
                 continue
             sources.append(path)
     return sources
@@ -484,6 +491,13 @@ def create_clean_upload_archive(batch_dir: Path) -> Path:
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o100644 << 16
             archive.writestr(info, source.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+        package_manifest = batch_dir / "manifest.json"
+        if not package_manifest.is_file():
+            raise FileNotFoundError("Upload package requires root manifest.json")
+        info = zipfile.ZipInfo("manifest.json", date_time=(2020, 1, 1, 0, 0, 0))
+        info.compress_type = zipfile.ZIP_DEFLATED
+        info.external_attr = 0o100644 << 16
+        archive.writestr(info, package_manifest.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
     return archive_path
 
 
@@ -572,6 +586,9 @@ def validate_dataset_quality(
         path.relative_to(batch_dir).as_posix(): sha256_file(path)
         for path in _upload_sources(batch_dir)
     }
+    package_manifest_path = batch_dir / "manifest.json"
+    if package_manifest_path.is_file():
+        expected_uploads["manifest.json"] = sha256_file(package_manifest_path)
     upload_ok = True
     upload_errors = []
     try:
@@ -583,9 +600,13 @@ def validate_dataset_quality(
                 upload_errors.append("archive membership differs from input artifact set")
             forbidden = [
                 name for name in names
-                if Path(name).name in FORBIDDEN_UPLOAD_NAMES
-                or "ground_truth" in Path(name).parts
-                or "canonical" in Path(name).name
+                if (
+                    (name != "manifest.json" and Path(name).name == "manifest.json")
+                    or Path(name).name in FORBIDDEN_UPLOAD_NAMES
+                    or "ground_truth" in Path(name).parts
+                    or "canonical" in Path(name).name
+                    or Path(name).name in {"validation_report.json", "quality_report.json", "batch_manifest.json"}
+                )
             ]
             if forbidden:
                 upload_errors.append(f"label leakage: {forbidden[:10]}")
@@ -616,12 +637,156 @@ def validate_dataset_quality(
     }
 
 
+
+def _business_content_fingerprint(canonical: dict[str, Any]) -> str:
+    """Fingerprint business identity/content while ignoring generated UUIDs and paths."""
+    metadata = canonical.get("metadata") or {}
+    seller = canonical.get("seller") or {}
+    buyer = canonical.get("buyer") or {}
+    line_items = canonical.get("lines") or canonical.get("items") or []
+    normalized_items = []
+    for item in line_items:
+        if not isinstance(item, dict):
+            continue
+        normalized_items.append({
+            "name": str(item.get("name", "")).strip().casefold(),
+            "unit": str(item.get("unit", "")).strip().casefold(),
+            "quantity": str(item.get("quantity", "")),
+            "unit_price": str(item.get("unit_price", "")),
+            "amount": str(item.get("amount", item.get("amount_before_tax", ""))),
+            "vat_rate": str(item.get("vat_rate", "")),
+        })
+    identity = {
+        "document_type": canonical.get("document_type"),
+        "issue_date": canonical.get("issue_date"),
+        "form_number": canonical.get("form_number") or metadata.get("form_number"),
+        "series": canonical.get("series") or metadata.get("series"),
+        "invoice_number": canonical.get("invoice_number") or metadata.get("invoice_number"),
+        "reference_code": canonical.get("reference_code"),
+        "seller": {
+            "name": seller.get("name") or canonical.get("issuer_name"),
+            "tax_code": seller.get("tax_code") or canonical.get("issuer_tax_code"),
+        },
+        "buyer": {
+            "name": buyer.get("name") or canonical.get("recipient_name"),
+            "tax_code": buyer.get("tax_code") or canonical.get("recipient_tax_code"),
+        },
+        "total": str(canonical.get("grand_total", canonical.get("total_amount", ""))),
+        "items": normalized_items,
+    }
+    encoded = json.dumps(identity, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def write_package_manifest(
+    batch_dir: Path,
+    mixed_manifest: dict[str, Any] | None = None,
+    duplicate_relation: dict[str, Any] | None = None,
+) -> Path:
+    """Write an upload-safe manifest: identities, paths, hashes and relationships only."""
+    batch_manifest_path = batch_dir / "batch_manifest.json"
+    batch_manifest = json.loads(batch_manifest_path.read_text(encoding="utf-8"))
+    documents = []
+    for canonical_path in sorted((batch_dir / "documents").rglob("canonical.json")):
+        canonical = json.loads(canonical_path.read_text(encoding="utf-8"))
+        metadata = canonical.get("metadata") or {}
+        extra = canonical.get("extra") or {}
+        scenario = metadata.get("scenario") or extra.get("scenario") or {}
+        if not isinstance(scenario, dict):
+            scenario = {}
+        document_id = canonical.get("document_id")
+        related_id = metadata.get("references_document_id") or scenario.get("root_document_id")
+        artifact_paths = [
+            path.relative_to(batch_dir).as_posix()
+            for path in _upload_sources(batch_dir)
+            if path.is_relative_to(canonical_path.parent)
+        ]
+        documents.append({
+            "document_id": document_id,
+            "document_type": canonical.get("document_type"),
+            "folder": canonical_path.parent.relative_to(batch_dir).as_posix(),
+            "artifacts": artifact_paths,
+            "relationship": {
+                key: value
+                for key, value in {
+                    "scenario_id": metadata.get("scenario_id") or scenario.get("scenario_id"),
+                    "role": metadata.get("role") or scenario.get("role"),
+                    "related_document_id": related_id,
+                    "reference_series": metadata.get("reference_series"),
+                    "reference_invoice_number": metadata.get("reference_invoice_number"),
+                }.items()
+                if value not in (None, "")
+            },
+        })
+
+    reverse_links: dict[str, list[str]] = {}
+    for item in documents:
+        related_id = item["relationship"].get("related_document_id")
+        if related_id:
+            reverse_links.setdefault(related_id, []).append(item["document_id"])
+    for item in documents:
+        related = item["document_id"]
+        if related in reverse_links:
+            item["relationship"]["related_document_ids"] = sorted(reverse_links[related])
+
+    input_artifacts = [
+        {
+            "path": path.relative_to(batch_dir).as_posix(),
+            "sha256": sha256_file(path),
+            "bytes": path.stat().st_size,
+        }
+        for path in _upload_sources(batch_dir)
+    ]
+    mixed_samples = []
+    if mixed_manifest:
+        mixed_samples.append({
+            "sample_id": mixed_manifest["sample_id"],
+            "path": f'mixed/{mixed_manifest["sample_id"].lower().replace("-", "")}/{mixed_manifest["file"]}',
+            "sha256": mixed_manifest["sha256"],
+            "page_count": mixed_manifest["page_count"],
+            "components": [
+                {key: component[key] for key in ("document_id", "document_type", "page_start", "page_end")}
+                for component in mixed_manifest.get("components", [])
+            ],
+        })
+    duplicates = []
+    if duplicate_relation:
+        duplicates.append({
+            key: duplicate_relation[key]
+            for key in (
+                "sample_id", "duplicate_of_document_id", "source_artifact",
+                "duplicate_artifact", "duplicate_mode", "sha256",
+            )
+            if key in duplicate_relation
+        })
+
+    payload = {
+        "schema_version": "1.0",
+        "dataset_id": batch_manifest.get("batch_id", batch_dir.name),
+        "profile": "general_dataset",
+        "seed": batch_manifest.get("seed"),
+        "generator_version": "0.2.0",
+        "synthetic": True,
+        "documents": documents,
+        "mixed_samples": mixed_samples,
+        "duplicates": duplicates,
+        "input_artifacts": input_artifacts,
+    }
+    path = batch_dir / "manifest.json"
+    _write_json(path, payload)
+    return path
+
 def finalize_dataset_quality(
     batch_dir: Path,
     mixed_manifest: dict[str, Any] | None = None,
     duplicate_relation: dict[str, Any] | None = None,
 ) -> tuple[Path, Path, dict[str, Any]]:
     catalogs = write_ground_truth_catalogs(batch_dir, mixed_manifest=mixed_manifest)
+    write_package_manifest(
+        batch_dir,
+        mixed_manifest=mixed_manifest,
+        duplicate_relation=duplicate_relation,
+    )
     upload = create_clean_upload_archive(batch_dir)
     report = validate_dataset_quality(
         batch_dir,
