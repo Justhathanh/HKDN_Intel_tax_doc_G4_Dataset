@@ -246,6 +246,12 @@ def test_selected_core_types_export_pdf_png_xml_for_each_document(tmp_path):
     selected_rows = [row for row in rows if row["case"] == "selected_core"]
 
     assert {row["expected_document_type"] for row in selected_rows} == set(selected)
+    assert not any(
+        row["file"].startswith("documents/vat-incoming-")
+        or row["file"].startswith("documents/vat-outgoing-")
+        for row in rows
+    )
+    assert not any(row["scenario_id"] == "PAIR-001" for row in rows)
     grouped = {}
     for row in selected_rows:
         grouped.setdefault(Path(row["file"]).parent.as_posix(), set()).add(
