@@ -664,7 +664,7 @@ def render_thtax_tab(active: list[dict]) -> None:
                         file_name=full_archive.name,
                         mime="application/zip",
                         key=f"thtax-full-{company['id']}",
-                        help="Bao gồm files, expected.csv và manifest.json.",
+                        help="Giải nén thành dataset/ với documents, mixed, duplicate, ground_truth, manifest, index và validation report.",
                     )
         else:
             st.warning("Thư mục bộ kiểm thử không còn tồn tại.")
