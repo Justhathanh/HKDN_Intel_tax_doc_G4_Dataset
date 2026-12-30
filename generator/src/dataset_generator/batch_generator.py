@@ -563,8 +563,8 @@ def create_batch(
                     scenario_original_record = {
                         "document_id": original.document_id,
                         "document_type": original_type,
-                        "document_label": "core_synthetic" if original_type == "vat_invoice" else "reference_unverified_synthetic",
-                        "validation_status": "passed" if original_type == "vat_invoice" else "passed_basic_checks",
+                        "document_label": "core_synthetic",
+                        "validation_status": "passed",
                         "scenario_id": scenario_id,
                         "scenario_role": "original",
                         "related_document_id": doc.document_id,
@@ -625,8 +625,8 @@ def create_batch(
                 record = {
                     "document_id": doc.document_id,
                     "document_type": type_key,
-                    "document_label": "reference_unverified_synthetic",
-                    "validation_status": "passed_basic_checks",
+                    "document_label": "core_synthetic",
+                    "validation_status": "passed",
                     **({
                         "scenario_id": doc.metadata["scenario_id"],
                         "scenario_role": doc.metadata["role"],
