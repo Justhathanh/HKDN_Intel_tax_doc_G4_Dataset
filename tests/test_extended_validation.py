@@ -36,7 +36,7 @@ def make_document(**overrides):
     document_type = values["document_type"]
     required_metadata = {
         "sales_invoice": {
-            "form_number": "2",
+            "form_number": "02/BH",
             "series": "2C26TAA",
             "invoice_number": "00000001",
         },
