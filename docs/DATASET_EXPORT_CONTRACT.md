@@ -24,8 +24,8 @@ dataset/
 │       ├── mixed<NNN>.pdf
 │       └── manifest.json
 ├── duplicate/
-│   └── duplicate<NNN>/
-│       ├── duplicate<NNN>.<pdf|jpg|png>
+│   └── DUP-<NNN>/
+│       ├── DUP-<NNN>.<pdf|jpg|png>
 │       └── relationship.json
 ├── ground_truth/
 │   ├── documents.json
@@ -47,7 +47,7 @@ dataset/
 5. Page images are stored directly in the document folder. The first page uses the base stem; additional pages use `_page_NN`.
 6. Adjustment and replacement folders contain a `relationship.json` that resolves the source document ID and scenario relationship.
 7. Every mixed sample has its own folder and `manifest.json`.
-8. Every duplicate sample has its own folder and `relationship.json`.
+8. Every duplicate artifact has a unique sequential ID and matching folder/file name (`DUP-001/` containing `DUP-001.pdf`, then `DUP-002/`, etc.) plus `relationship.json`. IDs must not collide within a dataset. The duplicate bytes intentionally match the referenced source artifact so THTAX can test duplicate detection; uniqueness applies to the duplicate fixture ID, folder and archive path, not its content hash.
 9. `ground_truth/` contains exactly the five catalog files shown above. Per-document canonical and Ground Truth source files are internal generation artifacts and are not copied into the public ZIP.
 10. The dataset root contains exactly `manifest.json`, `dataset_index.csv` and `validation_report.json`.
 11. Root manifest paths, index paths, Ground Truth references, relationship references and SHA-256 inventory must resolve to the artifacts actually present in the ZIP.
