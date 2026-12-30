@@ -104,7 +104,7 @@ def validate_extended_document(doc: Any) -> list[str]:
         if metadata.get("template_code") not in {"EBL01", "EBL02"}:
             errors.append("fee_receipt template_code must be EBL01 or EBL02")
         serial = metadata.get("serial", "")
-        if not isinstance(serial, str) or not re.fullmatch(r"\\d{2}T[A-Z]{2}", serial):
+        if not isinstance(serial, str) or not re.fullmatch(r"\d{2}T[A-Z]{2}", serial):
             errors.append("fee_receipt serial must use YYTAA format")
         elif isinstance(issue_date, str) and serial[:2] != issue_date[2:4]:
             errors.append("fee_receipt serial year must match issue_date")
@@ -116,7 +116,7 @@ def validate_extended_document(doc: Any) -> list[str]:
         if metadata.get("template_code") != "03/TNCN":
             errors.append("pit_withholding template_code must be 03/TNCN")
         serial = metadata.get("serial", "")
-        if not isinstance(serial, str) or not re.fullmatch(r"CT\\d{2}[A-Z]{2}", serial):
+        if not isinstance(serial, str) or not re.fullmatch(r"CT\d{2}[A-Z]{2}", serial):
             errors.append("PIT withholding serial must use CTYYAA format")
         elif isinstance(issue_date, str) and serial[2:4] != issue_date[2:4]:
             errors.append("PIT withholding serial year must match issue_date")
