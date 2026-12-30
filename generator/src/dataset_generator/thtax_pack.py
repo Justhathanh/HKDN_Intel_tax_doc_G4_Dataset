@@ -513,6 +513,11 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
     ), encoding="utf-8")
 
     upload_archive = out.parent / f"{name}-upload.zip"
+    sample_id_by_source = {row["file"]: row["sample_id"] for row in rows}
+    upload_path_by_source = {
+        row["file"]: f"inputs/{row['sample_id']}{Path(row['file']).suffix.lower()}"
+        for row in rows
+    }
     upload_manifest = {
         "schema_version": "1.0",
         "dataset_id": name,
@@ -528,11 +533,13 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
         "samples": [
             {
                 "sample_id": row["sample_id"],
-                "file": row["file"],
+                "input_path": upload_path_by_source[row["file"]],
                 "sha256": hashes[row["file"]],
                 "bytes": (files / row["file"]).stat().st_size,
-                **({"scenario_id": row["scenario_id"]} if row.get("scenario_id") else {}),
-                **({"duplicate_of": row["duplicate_of"]} if row.get("duplicate_of") else {}),
+                **({"scenario_id": row["scenario_id"]} if row.get("case") == "related_pair" else {}),
+                **({
+                    "duplicate_of_sample_id": sample_id_by_source[row["duplicate_of"]]
+                } if row.get("duplicate_of") else {}),
             }
             for row in rows
         ],
@@ -540,10 +547,10 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
     scenario_groups: dict[str, list[dict[str, str]]] = {}
     for row in rows:
         scenario_id = row.get("scenario_id", "")
-        if scenario_id:
+        if row.get("case") == "related_pair" and scenario_id:
             scenario_groups.setdefault(scenario_id, []).append({
                 "sample_id": row["sample_id"],
-                "file": row["file"],
+                "input_path": upload_path_by_source[row["file"]],
             })
     upload_manifest["related_groups"] = [
         {"scenario_id": scenario_id, "artifacts": artifacts}
@@ -551,7 +558,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
     ]
     with zipfile.ZipFile(upload_archive, "w", zipfile.ZIP_DEFLATED) as archive:
         for row in rows:
-            archive.write(files / row["file"], row["file"])
+            archive.write(files / row["file"], upload_path_by_source[row["file"]])
         archive.writestr(
             "manifest.json",
             json.dumps(upload_manifest, ensure_ascii=False, indent=2, sort_keys=True).encode("utf-8"),
@@ -701,11 +708,15 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
     try:
         with zipfile.ZipFile(upload_archive) as archive:
             upload_names = archive.namelist()
-            expected_names = set(file_paths) | {"manifest.json"}
+            expected_upload_paths = {
+                f"inputs/{row['sample_id']}{Path(row['file']).suffix.lower()}": row["file"]
+                for row in rows
+            }
+            expected_names = set(expected_upload_paths) | {"manifest.json"}
             if len(upload_names) != len(set(upload_names)):
                 upload_errors.append("duplicate archive paths")
             if set(upload_names) != expected_names:
-                upload_errors.append("archive contents differ from sample index and safe manifest")
+                upload_errors.append("archive contents differ from neutral sample index and safe manifest")
             forbidden = {
                 "expected.csv", "validation_report.json",
                 "canonical.json", "ground_truth.json",
@@ -722,29 +733,35 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
                     "related_groups",
                 }
                 sample_map = {
-                    item.get("file"): item.get("sha256")
+                    item.get("input_path"): item.get("sha256")
                     for item in sample_rows
                 }
                 expected_hashes = {
-                    row.get("file"): manifest_files.get(row.get("file"))
-                    for row in rows
+                    input_path: manifest_files.get(source_path)
+                    for input_path, source_path in expected_upload_paths.items()
                 }
+                sample_ids = {item.get("sample_id") for item in sample_rows}
                 relation_targets = [
-                    item.get("duplicate_of")
+                    item.get("duplicate_of_sample_id")
                     for item in sample_rows
-                    if item.get("duplicate_of")
+                    if item.get("duplicate_of_sample_id")
                 ]
                 paths_ok = (
-                    set(sample_map) == set(file_paths)
-                    and all(sample_map[path] == expected_hashes[path] for path in file_paths)
-                    and all(target in file_paths for target in relation_targets)
+                    set(sample_map) == set(expected_upload_paths)
+                    and all(sample_map[path] == expected_hashes[path] for path in expected_upload_paths)
+                    and all(target in sample_ids for target in relation_targets)
+                    and all(
+                        hashlib.sha256(archive.read(input_path)).hexdigest() == expected_hashes[input_path]
+                        for input_path in expected_upload_paths
+                    )
                 )
                 no_labels = (
                     set(upload_manifest) == safe_keys
                     and not any(
                         token in json.dumps(upload_manifest, ensure_ascii=False).casefold()
-                        for token in ("expected_triage", "expected_error", "ground_truth", "observed_values", "intentional_errors")
+                        for token in ("expected_triage", "expected_error", "ground_truth", "observed_values", "intentional_errors", "business-invalid", "unsafe/")
                     )
+                    and all("case" not in item and "expected" not in item for item in sample_rows)
                 )
                 if not paths_ok:
                     upload_errors.append("safe manifest sample paths, hashes or relationships are incomplete")
