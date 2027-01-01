@@ -56,6 +56,13 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
     assert (out / "files" / "unsafe/over-20MiB.pdf").stat().st_size == 20 * 1024 * 1024 + 1
     with pymupdf.open(out / "files" / "boundary/pages-30.pdf") as boundary_pdf:
         assert boundary_pdf.page_count == 30
+    with pymupdf.open(out / "files" / "documents/vat-multi-page-001/vat-multi-page-001.pdf") as multi_pdf:
+        assert 2 <= multi_pdf.page_count <= 30
+        page_texts = [page.get_text() for page in multi_pdf]
+        assert len(set(page_texts)) == len(page_texts)
+    with pymupdf.open(out / "files" / "boundary/size-20MiB.pdf") as actual_limit:
+        assert actual_limit.page_count > 0 and "HÓA ĐƠN" in actual_limit[0].get_text().upper()
+    assert next(row for row in rows if row["file"] == "boundary/pages-30.pdf")["expected"] == "accept_limit_only"
     with pymupdf.open(out / "files" / "unsafe/31-pages.pdf") as overlong_pdf:
         assert overlong_pdf.page_count == 31
     unsafe_rows = {
@@ -277,11 +284,31 @@ def test_selected_core_types_export_pdf_png_jpg_xml_for_each_document(tmp_path):
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
 
     assert manifest["selected_document_types"] == selected
-    assert manifest["input_contract"]["xml_mapping_version"] == "synthetic-tax-document-v1"
+    assert manifest["input_contract"]["xml_mapping_version"] == "multi-profile-internal-v1"
     assert manifest["input_contract"]["xml_profiles"] == {
-        type_key: "synthetic-tax-document-v1" for type_key in selected
+        **{type_key: "synthetic-tax-document-v1" for type_key in selected},
+        "vat_invoice": "tct-hdon-v1",
     }
     assert {row["expected_document_type"] for row in selected_rows} == set(selected)
+    for row in selected_rows:
+        if row["file"].endswith(".xml"):
+            assert row["expected"] == "reject_or_quarantine"
+            assert row["expected_error"] == "xml_unsupported_variant"
+            assert row["expected_triage"] == "IRRELEVANT"
+            assert json.loads(row["ground_truth_json"]) == {}
+        else:
+            assert row["expected"] == "extract"
+            assert row["expected_error"] == ""
+            values = json.loads(row["ground_truth_json"])
+            canonical = json.loads(row["canonical_json"])
+            assert values["seller_tax_id"] != values["buyer_tax_id"]
+            if row["expected_document_type"] == "state_budget_payment":
+                assert canonical["metadata"]["taxpayer_tax_code"] == values["buyer_tax_id"] == COMPANY["tax_code"]
+            if row["expected_document_type"] in {"adjustment_invoice", "replacement_invoice"}:
+                assert int(values["net_total"]) + int(values["tax_total"]) == int(values["gross_total"])
+            if row["expected_document_type"] == "pit_withholding":
+                assert values["taxable_income"] == "35000000" and values["tax_withheld"] == "3500000"
+
     assert not any(
         row["file"].startswith("documents/vat-incoming-")
         or row["file"].startswith("documents/vat-outgoing-")
@@ -320,6 +347,20 @@ def test_selected_core_types_export_pdf_png_jpg_xml_for_each_document(tmp_path):
             if document.get("document_type") in set(selected)
         ]
         assert len(core_documents) == len(selected) * 2
+        relationship_catalog=json.loads(archive.read("dataset/ground_truth/relationships.json"))
+        invoice_relationships=[r for r in relationship_catalog if r["type"] in ("adjustment_invoice","replacement_invoice")]
+        assert len(invoice_relationships)==4
+        for relation in invoice_relationships:
+            assert "dataset/"+relation["source_file"] in names
+            target=json.loads(archive.read(f"dataset/documents/{relation['document_id']}/canonical.json"))
+            source=json.loads(archive.read(f"dataset/documents/{relation['source_document_id']}/canonical.json"))
+            assert target["metadata"]["references_document_id"] == source["document_id"]
+            assert target["metadata"]["reference_invoice_number"] == source["invoice_number"]
+            assert target["metadata"]["reference_series"] == source["series"]
+            assert target["metadata"]["reference_issue_date"] == source["issue_date"]
+            assert target["issuer_tax_code"] == source["seller"]["tax_code"]
+            assert target["recipient_tax_code"] == source["buyer"]["tax_code"]
+
         for document in core_documents:
             paths = document["artifacts"]
             assert {Path(path).suffix.lower() for path in paths} == {".pdf", ".png", ".jpg", ".xml"}
@@ -332,7 +373,22 @@ def test_selected_core_types_export_pdf_png_jpg_xml_for_each_document(tmp_path):
             if item["sample_id"] in {row["sample_id"] for row in selected_rows}
         ]
         assert len(selected_uploads) == len(selected) * 2 * 4
+        assert all(item["input_path"].startswith("inputs/Invalid/") == item["input_path"].endswith(".xml") for item in selected_uploads)
+
         assert all(
             Path(item["input_path"]).suffix.lower() in {".pdf", ".png", ".jpg", ".xml"}
             for item in selected_uploads
         )
+
+
+def test_pad_pdf_limit_preserves_startxref_line_and_eof():
+    from dataset_generator.thtax_pack import pad_pdf_for_limit
+    with pymupdf.open() as doc:
+        doc.new_page().insert_text((35, 35), "Synthetic boundary test")
+        data = doc.tobytes()
+    padded = pad_pdf_for_limit(data, 20971520)
+    assert len(padded) == 20971520
+    assert padded[padded.rfind(b"startxref") - 1:padded.rfind(b"startxref")] == b"\n"
+    assert padded.endswith(data[data.rfind(b"startxref"):])
+    with pymupdf.open(stream=padded, filetype="pdf") as pdf:
+        assert "Synthetic boundary test" in pdf[0].get_text()

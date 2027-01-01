@@ -60,6 +60,14 @@ Các trường có điều kiện phải được mô hình hóa theo đúng tr�
 
 Supported – Core chỉ xác nhận khả năng sinh dữ liệu tổng hợp và vượt qua contract nội bộ. XML hiện dùng `thtax-synthetic-internal-v1`, chưa phải XSD thuế chính thức; không tạo chữ ký số thật, mã xác thực cơ quan thuế hoặc xác nhận thanh toán/Kho bạc.
 
+### THTAX Acceptance v2: phân biệt chứng từ và định dạng được hỗ trợ
+
+- HDon VAT (`tct-hdon-v1`): XML tương thích parser hiện tại; không đồng nghĩa XML pháp lý đã xác minh XSD/chữ ký.
+- Bảy profile mở rộng: PDF/JPG/PNG là ca trích xuất; XML nội bộ `SyntheticTaxDocument` phải mang kỳ vọng `xml_unsupported_variant`, nằm trong `inputs/Invalid/` của ZIP upload. Full ZIP giữ XML cùng canonical để đối chiếu, không tính vào độ chính xác OCR.
+- Mỗi hóa đơn điều chỉnh/thay thế có hóa đơn gốc thật trong cùng pack và `relationship.json` trỏ tới file gốc. MST người nộp và pháp nhân phải nhất quán.
+- `dataset_index.csv` và `expected.csv` trong Full ZIP đối chiếu từ `sample_id` tới `input_path`, SHA-256, profile đầu vào, kỳ vọng pipeline, lỗi và quy tắc review. `ground_truth/fields.json` chỉ gắn cờ score cho input hợp lệ; canonical JSON là bằng chứng, không phải tập các trường mặc định cần OCR.
+- ZIP upload chỉ có input và manifest trung tính. Không đưa đáp án / ground truth vào THTAX. Ca ảnh/scan vẫn phải qua review nếu OCR có độ tin cậy thấp.
+
 ### 2.4. Nguyên tắc dữ liệu
 
 

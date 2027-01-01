@@ -615,17 +615,20 @@ def render_thtax_tab(active: list[dict]) -> None:
     )
 
     selected_extended = [key for key in selected_types if key != "vat_invoice"]
-    selected_file_count = len(selected_extended) * int(count) * 2 * 3
+    primary_count = len(selected_types) * int(count) * 2
+    linked_count = sum(key in {"adjustment_invoice", "replacement_invoice"} for key in selected_types) * int(count) * 2
+    positive_count = len(selected_extended) * int(count) * 2 * 3 + linked_count * 4
     if "vat_invoice" in selected_types:
-        selected_file_count += int(count) * 2 * 6
+        positive_count += int(count) * 2 * 6
+    unsupported_xml_count = len(selected_extended) * int(count) * 2
     st.caption(
-        f"Đã chọn {len(selected_types)} loại · dự kiến {len(selected_types) * int(count) * 2} "
-        f"chứng từ chính và khoảng {selected_file_count} file đầu vào. "
+        f"Đã chọn {len(selected_types)} loại · {primary_count} chứng từ chính, {linked_count} hóa đơn gốc liên kết. "
+        f"Dự kiến {positive_count} file Core và {unsupported_xml_count} XML không hỗ trợ, chưa tính ca lỗi/trùng/MIXED/boundary. "
         f"MST trên THTax phải trùng: {company['tax_code']}"
     )
     st.warning(
-        "Chỉ sinh các loại chứng từ bạn chọn. Mỗi chứng từ Core mở rộng có đủ PDF, PNG và XML; "
-        "VAT có thêm layout/scan và các ca acceptance chuyên biệt. XML mở rộng là định dạng nội bộ."
+        "THTAX chỉ hỗ trợ XML HDon theo contract tct-hdon-v1. PDF, PNG, JPG của các loại Core mở rộng là ca trích xuất; "
+        "XML nội bộ SyntheticTaxDocument được đưa vào Invalid trong ZIP upload để kiểm thử từ chối, không phải XML thuế đã xác minh XSD."
     )
     st.warning(
         "Dữ liệu là giả lập. Tạo lại cùng công ty, seed và số mẫu "

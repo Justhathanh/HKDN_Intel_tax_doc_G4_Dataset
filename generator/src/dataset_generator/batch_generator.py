@@ -13,7 +13,7 @@ from typing import Any
 from decimal import Decimal, InvalidOperation
 from .exporters import export_pdf, write_bundle, write_corrupted_bundle
 from .extended_docs import ExtendedDocument, create_extended_document, render_extended_pdf, write_extended_bundle
-from .factory import create_sample_invoice, mutate_invoice
+from .factory import create_sample_invoice, mutate_invoice, BUYERS, SELLERS
 from .model import CanonicalInvoice, InvoiceLine, Party
 from .registry import DOCUMENT_TYPE_REGISTRY
 from .validation import validate_invoice
@@ -63,10 +63,17 @@ def _apply_company_to_vat(invoice: Any, company: dict, direction: str) -> None:
         invoice.buyer = party
     else:
         invoice.seller = party
+    if invoice.buyer.tax_code == invoice.seller.tax_code:
+        pool = SELLERS if direction == "incoming" else BUYERS
+        name, address, tax_code, *_ = next(item for item in pool if item[2] != company["tax_code"])
+        if direction == "incoming":
+            invoice.seller = Party(name, address, tax_code)
+        else:
+            invoice.buyer = Party(name, address, tax_code)
 
     invoice.extra["pilot_company"] = {
         "company_id": company["id"],
-        "display_name": company["name"],
+        "display_name": company.get("name", company["legal_name"]),
         "industry": company.get("industry", ""),
         "invoice_direction": direction,
     }
@@ -79,7 +86,7 @@ def _apply_company_to_extended(doc: Any, company: dict, direction: str) -> None:
     """
     doc.metadata["pilot_company"] = {
         "company_id": company["id"],
-        "display_name": company["name"],
+        "display_name": company.get("name", company["legal_name"]),
         "industry": company.get("industry", ""),
         "selected_direction": direction,
     }
@@ -116,6 +123,13 @@ def _apply_company_to_extended(doc: Any, company: dict, direction: str) -> None:
     setattr(doc, f"{role}_name", company_fields["name"])
     setattr(doc, f"{role}_tax_code", company_fields["tax_code"])
     setattr(doc, f"{role}_address", company_fields["address"])
+
+    if doc.document_type in INVOICE_LIKE_TYPES and doc.issuer_tax_code == doc.recipient_tax_code:
+        opposite = "issuer" if role == "recipient" else "recipient"
+        pool = SELLERS if opposite == "issuer" else BUYERS
+        name, address, tax_code, *_ = next(item for item in pool if item[2] != company["tax_code"])
+        for field, value in (("name", name), ("address", address), ("tax_code", tax_code)):
+            setattr(doc, f"{opposite}_{field}", value)
 
     # Keep duplicated business fields synchronized with the party chosen for the batch.
     if doc.document_type == "state_budget_payment":

@@ -58,3 +58,18 @@ def test_missing_required_metadata_is_rejected():
     document.metadata.pop("content")
     errors = validate_extended_document(document)
     assert any("content" in error and "missing" in error for error in errors)
+
+
+def test_thtax_acceptance_v2_format_contract_is_explicit():
+    import json
+    from pathlib import Path
+    from dataset_generator.registry import DOCUMENT_TYPE_REGISTRY
+    contract = json.loads((Path(__file__).resolve().parents[1] / "schemas/thtax_core/acceptance_formats_v2.json").read_text(encoding="utf-8"))
+    assert contract["synthetic"] and not contract["legal_schema_verified"] and not contract["digital_signature_created"]
+    types = contract["document_types"]
+    assert set(types) == {k for k,s in DOCUMENT_TYPE_REGISTRY.items() if s.status == "supported"}
+    assert types["vat_invoice"]["xml_profile"] == "tct-hdon-v1" and "xml" in types["vat_invoice"]["positive_formats"]
+    for key in set(types) - {"vat_invoice"}:
+        assert set(types[key]["positive_formats"]) == {"pdf","png","jpg"}
+        assert types[key]["xml_expected_error"] == "xml_unsupported_variant"
+        assert not types[key]["xml_score_eligible"]

@@ -28,3 +28,6 @@ configs/companies.json
 datasets/companies/
 *.zip
 .streamlit/
+
+# Local acceptance verification outputs, never commit generated invoice archives.
+datasets/acceptance-v2-qa/
