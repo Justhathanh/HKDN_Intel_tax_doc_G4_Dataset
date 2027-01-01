@@ -133,10 +133,29 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
         assert invoice_id.startswith("tax_invoice") and invoice_id[-3:].isdigit()
         assert len(invoice_id) == len("tax_invoice") + 3
         assert any(document_id.startswith("mixed") and document_id[5:].isdigit() for document_id in document_ids)
-        assert all(
-            Path(item["input_path"]).parts[1] == item["document_id"]
-            for item in upload_manifest["samples"]
-        )
+        row_by_sample_id = {row["sample_id"]: row for row in rows}
+        for item in upload_manifest["samples"]:
+            source_row = row_by_sample_id[item["sample_id"]]
+            case = source_row.get("case", "")
+            parent = Path(item["input_path"]).parts[1]
+
+            if case == "unknown":
+                assert parent == "unknown_documents"
+            elif case.startswith("business_invalid_") or case == "unsafe":
+                assert parent == "Invalid"
+            else:
+                assert parent == item["document_id"]
+
+        invalid_uploads = [
+            path for path in expected_upload_paths
+            if path.startswith("inputs/Invalid/")
+        ]
+        unknown_uploads = [
+            path for path in expected_upload_paths
+            if path.startswith("inputs/unknown_documents/")
+        ]
+        assert all(len(Path(path).parts) == 3 for path in invalid_uploads)
+        assert all(len(Path(path).parts) == 3 for path in unknown_uploads)
         assert all(
             Path(item["input_path"]).stem in {
                 item["document_id"],
@@ -207,18 +226,24 @@ def test_pack_has_complete_labels_and_upload_has_no_answers(tmp_path):
         assert f"dataset/documents/{invoice_id}/{invoice_id}.png" in full_names
         assert f"dataset/documents/{invoice_id}/{invoice_id}-layout-b.pdf" in full_names
         assert any(name.startswith("dataset/mixed/mixed") for name in full_names)
-        assert "dataset/duplicate/DUP-001/DUP-001.xml" in full_names
-        assert "dataset/duplicate/DUP-001/relationship.json" in full_names
+        assert "dataset/DUP/duplicated_001/duplicated_001.xml" in full_names
+        assert "dataset/DUP/duplicated_001/relationship.json" in full_names
         duplicate_relationship = json.loads(
-            archive.read("dataset/duplicate/DUP-001/relationship.json").decode("utf-8")
+            archive.read("dataset/DUP/duplicated_001/relationship.json").decode("utf-8")
         )
-        assert duplicate_relationship["source_file"] == f"documents/{invoice_id}/{invoice_id}.xml"
-        assert f"dataset/{duplicate_relationship['source_file']}" in full_names
+        assert duplicate_relationship["group_id"] == "duplicated_001"
+        duplicate_item = duplicate_relationship["duplicates"][0]
+        assert duplicate_item["source_file"] == f"documents/{invoice_id}/{invoice_id}.xml"
+        assert f"dataset/{duplicate_item['source_file']}" in full_names
+        invalid_files = [name for name in full_names if name.startswith("dataset/Invalid/")]
+        unknown_files = [name for name in full_names if name.startswith("dataset/unknown_documents/")]
+        assert invalid_files and all(len(Path(name).parts) == 3 for name in invalid_files)
+        assert unknown_files and all(len(Path(name).parts) == 3 for name in unknown_files)
         relationships_gt = json.loads(
             archive.read("dataset/ground_truth/relationships.json").decode("utf-8")
         )
         duplicate_gt = next(item for item in relationships_gt if item["type"] == "duplicate")
-        assert duplicate_gt["source_file"] == duplicate_relationship["source_file"]
+        assert duplicate_gt["source_file"] == duplicate_item["source_file"]
         assert not any(name.startswith("dataset/files/") for name in full_names)
 
 

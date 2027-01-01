@@ -228,7 +228,7 @@ def _document_id_map(rows: list[dict], seed: int = 42) -> dict[str, str]:
         parts = rel.parts
         case = row.get("case", "")
         if case == "duplicate":
-            return "DUP", rel.as_posix()
+            return "DUP", row.get("scenario_id") or rel.parent.as_posix()
         if case == "mixed_pack":
             return "mixed", rel.as_posix()
         if case == "related_pair":
@@ -257,7 +257,7 @@ def _document_id_map(rows: list[dict], seed: int = 42) -> dict[str, str]:
         if key not in assigned:
             if prefix == "DUP":
                 counters[prefix] += 1
-                assigned[key] = f"DUP-{counters[prefix]:03d}"
+                assigned[key] = f"duplicated_{counters[prefix]:03d}"
             elif prefix == "mixed":
                 counters[prefix] += 1
                 assigned[key] = f"mixed{counters[prefix]:03d}"
@@ -285,20 +285,33 @@ def _artifact_filename(row: dict, document_id: str) -> str:
     return f"{stem}{suffix}"
 
 
+def _upload_input_path(row: dict, document_id: str) -> str:
+    filename = _artifact_filename(row, document_id)
+    case = row.get("case", "")
+    if case == "unknown":
+        return f"inputs/unknown_documents/{filename}"
+    if case.startswith("business_invalid_") or case == "unsafe":
+        return f"inputs/Invalid/{filename}"
+    return f"inputs/{document_id}/{filename}"
+
+
 def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[str, str],
                                 hashes: dict[str, str], report: dict) -> None:
     """Write the published Full Dataset ZIP with document-centric paths and separate GT catalogs."""
     archive_path = out.with_suffix(".zip")
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp) / "dataset"
-        docs_dir, mixed_dir, duplicate_dir, gt_dir = (
-            root / "documents", root / "mixed", root / "duplicate", root / "ground_truth"
+        docs_dir, mixed_dir, duplicate_dir, invalid_dir, unknown_dir, gt_dir = (
+            root / "documents", root / "mixed", root / "DUP",
+            root / "Invalid", root / "unknown_documents", root / "ground_truth"
         )
-        for directory in (docs_dir, mixed_dir, duplicate_dir, gt_dir):
+        for directory in (docs_dir, mixed_dir, duplicate_dir, invalid_dir, unknown_dir, gt_dir):
             directory.mkdir(parents=True, exist_ok=True)
 
         artifact_paths: dict[str, str] = {}
         grouped: dict[str, list[dict]] = {}
+        invalid_group_names: dict[str, str] = {}
+        duplicate_relationships: dict[str, list[dict]] = {}
         for row in rows:
             doc_id = document_ids[row["file"]]
             grouped.setdefault(doc_id, []).append(row)
@@ -309,29 +322,47 @@ def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(out / "files" / row["file"], target)
             elif row.get("case") == "duplicate":
-                rel = f"duplicate/{doc_id}/{doc_id}{suffix}"
+                rel = f"DUP/{doc_id}/{doc_id}{suffix}"
                 target = root / rel
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(out / "files" / row["file"], target)
-                relationship = {
+                duplicate_relationships.setdefault(doc_id, []).append({
                     "sample_id": row["sample_id"],
                     "duplicate_of_sample_id": next(
                         (item["sample_id"] for item in rows if item["file"] == row.get("duplicate_of")), None
                     ),
                     "source_file": artifact_paths.get(row.get("duplicate_of", ""), ""),
                     "source_document_id": document_ids.get(row.get("duplicate_of", "")),
+                    "duplicate_file": rel,
                     "sha256": hashes[row["file"]],
-                }
-                (target.parent / "relationship.json").write_text(
-                    json.dumps(relationship, ensure_ascii=False, indent=2), encoding="utf-8"
+                })
+            elif row.get("case") == "unknown":
+                rel = f"unknown_documents/{doc_id}{suffix}"
+                target = root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(out / "files" / row["file"], target)
+            elif row.get("case", "").startswith("business_invalid_") or row.get("case") == "unsafe":
+                invalid_name = invalid_group_names.setdefault(
+                    doc_id, f"invalid_{len(invalid_group_names) + 1:03d}"
                 )
-                artifact_paths[row["file"]] = rel
+                rel = f"Invalid/{invalid_name}{suffix}"
+                target = root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(out / "files" / row["file"], target)
             else:
                 rel = f"documents/{doc_id}/{_artifact_filename(row, doc_id)}"
                 target = root / rel
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(out / "files" / row["file"], target)
             artifact_paths[row["file"]] = rel
+
+        for doc_id, relationships in duplicate_relationships.items():
+            relationship_path = root / "DUP" / doc_id / "relationship.json"
+            relationship_path.write_text(
+                json.dumps({"group_id": doc_id, "duplicates": relationships},
+                           ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
 
         for doc_id, items in grouped.items():
             if items[0].get("case") == "mixed_pack":
@@ -345,7 +376,7 @@ def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[
         # Mixed and duplicate samples already have their specialized manifests.
         for doc_id, items in sorted(grouped.items()):
             case = items[0].get("case")
-            if case in {"mixed_pack", "duplicate"}:
+            if case in {"mixed_pack", "duplicate", "unknown", "unsafe"} or case.startswith("business_invalid_"):
                 continue
 
             document_root = root / "documents" / doc_id
@@ -479,6 +510,20 @@ def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[
                 naming_errors.append(name)
         if naming_errors:
             raise RuntimeError(f"Full Dataset ZIP contains non-canonical document names: {naming_errors[:10]}")
+
+        invalid_paths = [name for name in names if name.startswith("dataset/Invalid/") and not name.endswith("/")]
+        unknown_paths = [name for name in names if name.startswith("dataset/unknown_documents/") and not name.endswith("/")]
+        duplicate_paths = [name for name in names if name.startswith("dataset/DUP/") and not name.endswith("/")]
+        if any(len(PurePosixPath(name).parts) != 3 for name in invalid_paths):
+            raise RuntimeError("Invalid samples must be flat inside dataset/Invalid/")
+        if any(len(PurePosixPath(name).parts) != 3 for name in unknown_paths):
+            raise RuntimeError("Unknown-document samples must be flat inside dataset/unknown_documents/")
+        if any(
+            len(PurePosixPath(name).parts) != 4
+            or not re.fullmatch(r"duplicated_\d{3}", PurePosixPath(name).parts[2])
+            for name in duplicate_paths
+        ):
+            raise RuntimeError("Duplicate samples must use dataset/DUP/duplicated_NNN/<artifact>")
 
         for catalog in ("documents.json", "pages.json", "relationships.json"):
             payload = json.loads(archive.read(f"dataset/ground_truth/{catalog}").decode("utf-8"))
@@ -1014,7 +1059,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
     sample_id_by_source = {row["file"]: row["sample_id"] for row in rows}
     document_id_by_source = _document_id_map(rows, seed=seed)
     upload_path_by_source = {
-        row["file"]: f"inputs/{document_id_by_source[row['file']]}/{_artifact_filename(row, document_id_by_source[row['file']])}"
+        row["file"]: _upload_input_path(row, document_id_by_source[row["file"]])
         for row in rows
     }
     upload_manifest = {
@@ -1212,7 +1257,7 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
         with zipfile.ZipFile(upload_archive) as archive:
             upload_names = archive.namelist()
             expected_upload_paths = {
-                f"inputs/{document_ids[row['file']]}/{_artifact_filename(row, document_ids[row['file']])}": row["file"]
+                _upload_input_path(row, document_ids[row["file"]]): row["file"]
                 for row in rows
             }
             expected_names = set(expected_upload_paths) | {"manifest.json"}
@@ -1249,9 +1294,12 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
                     and item["document_id"]
                     and len(PurePosixPath(item.get("input_path", "")).parts) == 3
                     and PurePosixPath(item["input_path"]).parts[0] == "inputs"
-                    and PurePosixPath(item["input_path"]).parts[1] == item["document_id"]
+                    and PurePosixPath(item["input_path"]).parts[1] in {
+                        item["document_id"], "Invalid", "unknown_documents"
+                    }
+                    and item["input_path"] in expected_upload_paths
                     and (
-                        re.fullmatch(r"DUP-\d{3}", item["document_id"]) is not None
+                        re.fullmatch(r"duplicated_\d{3}", item["document_id"]) is not None
                         or re.fullmatch(r"mixed\d{3}", item["document_id"]) is not None
                         or re.fullmatch(
                             r"(?:tax_invoice|sales_invoice|adjustment_invoice|replacement_invoice|pit_withholding|fee_receipt|state_budget_payment|tax_notice|submission_receipt|unknown_document|invalid_input|document)\d{3}",
