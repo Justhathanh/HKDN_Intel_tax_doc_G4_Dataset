@@ -285,6 +285,16 @@ def _artifact_filename(row: dict, document_id: str) -> str:
     return f"{stem}{suffix}"
 
 
+def _upload_input_path(row: dict, document_id: str) -> str:
+    filename = _artifact_filename(row, document_id)
+    case = row.get("case", "")
+    if case == "unknown":
+        return f"inputs/unknown_documents/{filename}"
+    if case.startswith("business_invalid_") or case == "unsafe":
+        return f"inputs/Invalid/{filename}"
+    return f"inputs/{document_id}/{filename}"
+
+
 def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[str, str],
                                 hashes: dict[str, str], report: dict) -> None:
     """Write the published Full Dataset ZIP with document-centric paths and separate GT catalogs."""
@@ -293,7 +303,7 @@ def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[
         root = Path(temp) / "dataset"
         docs_dir, mixed_dir, duplicate_dir, invalid_dir, unknown_dir, gt_dir = (
             root / "documents", root / "mixed", root / "DUP",
-            root / "Invalid", root / "unknown_document", root / "ground_truth"
+            root / "Invalid", root / "unknown_documents", root / "ground_truth"
         )
         for directory in (docs_dir, mixed_dir, duplicate_dir, invalid_dir, unknown_dir, gt_dir):
             directory.mkdir(parents=True, exist_ok=True)
@@ -327,7 +337,7 @@ def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[
                     "sha256": hashes[row["file"]],
                 })
             elif row.get("case") == "unknown":
-                rel = f"unknown_document/{doc_id}{suffix}"
+                rel = f"unknown_documents/{doc_id}{suffix}"
                 target = root / rel
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(out / "files" / row["file"], target)
@@ -502,15 +512,15 @@ def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[
             raise RuntimeError(f"Full Dataset ZIP contains non-canonical document names: {naming_errors[:10]}")
 
         invalid_paths = [name for name in names if name.startswith("dataset/Invalid/") and not name.endswith("/")]
-        unknown_paths = [name for name in names if name.startswith("dataset/unknown_document/") and not name.endswith("/")]
+        unknown_paths = [name for name in names if name.startswith("dataset/unknown_documents/") and not name.endswith("/")]
         duplicate_paths = [name for name in names if name.startswith("dataset/DUP/") and not name.endswith("/")]
         if any(len(PurePosixPath(name).parts) != 3 for name in invalid_paths):
             raise RuntimeError("Invalid samples must be flat inside dataset/Invalid/")
         if any(len(PurePosixPath(name).parts) != 3 for name in unknown_paths):
-            raise RuntimeError("Unknown-document samples must be flat inside dataset/unknown_document/")
+            raise RuntimeError("Unknown-document samples must be flat inside dataset/unknown_documents/")
         if any(
             len(PurePosixPath(name).parts) != 4
-            or not re.fullmatch(r"duplicated_\\d{3}", PurePosixPath(name).parts[2])
+            or not re.fullmatch(r"duplicated_\d{3}", PurePosixPath(name).parts[2])
             for name in duplicate_paths
         ):
             raise RuntimeError("Duplicate samples must use dataset/DUP/duplicated_NNN/<artifact>")
@@ -1049,7 +1059,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
     sample_id_by_source = {row["file"]: row["sample_id"] for row in rows}
     document_id_by_source = _document_id_map(rows, seed=seed)
     upload_path_by_source = {
-        row["file"]: f"inputs/{document_id_by_source[row['file']]}/{_artifact_filename(row, document_id_by_source[row['file']])}"
+        row["file"]: _upload_input_path(row, document_id_by_source[row["file"]])
         for row in rows
     }
     upload_manifest = {
@@ -1247,7 +1257,7 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
         with zipfile.ZipFile(upload_archive) as archive:
             upload_names = archive.namelist()
             expected_upload_paths = {
-                f"inputs/{document_ids[row['file']]}/{_artifact_filename(row, document_ids[row['file']])}": row["file"]
+                _upload_input_path(row, document_ids[row["file"]]): row["file"]
                 for row in rows
             }
             expected_names = set(expected_upload_paths) | {"manifest.json"}
@@ -1284,7 +1294,10 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
                     and item["document_id"]
                     and len(PurePosixPath(item.get("input_path", "")).parts) == 3
                     and PurePosixPath(item["input_path"]).parts[0] == "inputs"
-                    and PurePosixPath(item["input_path"]).parts[1] == item["document_id"]
+                    and PurePosixPath(item["input_path"]).parts[1] in {
+                        item["document_id"], "Invalid", "unknown_documents"
+                    }
+                    and item["input_path"] in expected_upload_paths
                     and (
                         re.fullmatch(r"duplicated_\d{3}", item["document_id"]) is not None
                         or re.fullmatch(r"mixed\d{3}", item["document_id"]) is not None
