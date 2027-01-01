@@ -1,0 +1,225 @@
+{
+  "profile": "THTAX_ACCEPTANCE",
+  "version": "2.0",
+  "target": "THTAX current ingestion and extraction contract",
+  "synthetic": true,
+  "legal_schema_verified": false,
+  "digital_signature_created": false,
+  "input_limits": {
+    "max_bytes": 20971520,
+    "max_pdf_pages": 30
+  },
+  "document_types": {
+    "vat_invoice": {
+      "thtax_type": "tax_invoice",
+      "positive_formats": [
+        "pdf",
+        "jpg",
+        "png",
+        "xml"
+      ],
+      "xml_profile": "tct-hdon-v1",
+      "scalar_fields": [
+        "invoice_form",
+        "invoice_series",
+        "invoice_number",
+        "issue_date",
+        "seller_name",
+        "seller_tax_id",
+        "seller_address",
+        "buyer_name",
+        "buyer_tax_id",
+        "buyer_address",
+        "currency",
+        "net_total",
+        "tax_total",
+        "gross_total"
+      ]
+    },
+    "sales_invoice": {
+      "thtax_type": "sales_invoice",
+      "scalar_fields": [
+        "issue_date",
+        "seller_name",
+        "seller_tax_id",
+        "seller_address",
+        "buyer_name",
+        "buyer_tax_id",
+        "buyer_address",
+        "currency",
+        "invoice_form",
+        "invoice_series",
+        "invoice_number",
+        "gross_total"
+      ],
+      "positive_formats": [
+        "pdf",
+        "jpg",
+        "png"
+      ],
+      "xml_profile": "synthetic-tax-document-v1",
+      "xml_expected_error": "xml_unsupported_variant",
+      "xml_score_eligible": false
+    },
+    "adjustment_invoice": {
+      "thtax_type": "adjustment_invoice",
+      "scalar_fields": [
+        "issue_date",
+        "seller_name",
+        "seller_tax_id",
+        "seller_address",
+        "buyer_name",
+        "buyer_tax_id",
+        "buyer_address",
+        "currency",
+        "invoice_form",
+        "invoice_series",
+        "invoice_number",
+        "net_total",
+        "tax_total",
+        "gross_total"
+      ],
+      "requires_original": true,
+      "positive_formats": [
+        "pdf",
+        "jpg",
+        "png"
+      ],
+      "xml_profile": "synthetic-tax-document-v1",
+      "xml_expected_error": "xml_unsupported_variant",
+      "xml_score_eligible": false
+    },
+    "replacement_invoice": {
+      "thtax_type": "replacement_invoice",
+      "scalar_fields": [
+        "issue_date",
+        "seller_name",
+        "seller_tax_id",
+        "seller_address",
+        "buyer_name",
+        "buyer_tax_id",
+        "buyer_address",
+        "currency",
+        "invoice_form",
+        "invoice_series",
+        "invoice_number",
+        "net_total",
+        "tax_total",
+        "gross_total"
+      ],
+      "requires_original": true,
+      "positive_formats": [
+        "pdf",
+        "jpg",
+        "png"
+      ],
+      "xml_profile": "synthetic-tax-document-v1",
+      "xml_expected_error": "xml_unsupported_variant",
+      "xml_score_eligible": false
+    },
+    "state_budget_payment": {
+      "thtax_type": "state_budget_payment",
+      "scalar_fields": [
+        "issue_date",
+        "seller_name",
+        "seller_tax_id",
+        "seller_address",
+        "buyer_name",
+        "buyer_tax_id",
+        "buyer_address",
+        "currency",
+        "invoice_form",
+        "invoice_series",
+        "reference_code",
+        "gross_total"
+      ],
+      "positive_formats": [
+        "pdf",
+        "jpg",
+        "png"
+      ],
+      "xml_profile": "synthetic-tax-document-v1",
+      "xml_expected_error": "xml_unsupported_variant",
+      "xml_score_eligible": false
+    },
+    "tax_notice": {
+      "thtax_type": "tax_notice",
+      "scalar_fields": [
+        "issue_date",
+        "seller_name",
+        "seller_tax_id",
+        "seller_address",
+        "buyer_name",
+        "buyer_tax_id",
+        "buyer_address",
+        "currency",
+        "invoice_form",
+        "reference_code",
+        "gross_total"
+      ],
+      "positive_formats": [
+        "pdf",
+        "jpg",
+        "png"
+      ],
+      "xml_profile": "synthetic-tax-document-v1",
+      "xml_expected_error": "xml_unsupported_variant",
+      "xml_score_eligible": false
+    },
+    "fee_receipt": {
+      "thtax_type": "fee_receipt",
+      "scalar_fields": [
+        "issue_date",
+        "seller_name",
+        "seller_tax_id",
+        "seller_address",
+        "buyer_name",
+        "buyer_tax_id",
+        "buyer_address",
+        "currency",
+        "receipt_number",
+        "invoice_series",
+        "gross_total"
+      ],
+      "positive_formats": [
+        "pdf",
+        "jpg",
+        "png"
+      ],
+      "xml_profile": "synthetic-tax-document-v1",
+      "xml_expected_error": "xml_unsupported_variant",
+      "xml_score_eligible": false
+    },
+    "pit_withholding": {
+      "thtax_type": "pit_withholding",
+      "scalar_fields": [
+        "issue_date",
+        "seller_name",
+        "seller_tax_id",
+        "seller_address",
+        "buyer_name",
+        "buyer_tax_id",
+        "buyer_address",
+        "currency",
+        "reference_code",
+        "taxable_income",
+        "tax_withheld",
+        "income_period"
+      ],
+      "positive_formats": [
+        "pdf",
+        "jpg",
+        "png"
+      ],
+      "xml_profile": "synthetic-tax-document-v1",
+      "xml_expected_error": "xml_unsupported_variant",
+      "xml_score_eligible": false
+    }
+  },
+  "score_policy": {
+    "scalar_accuracy": "Compare normalized expected scalar fields only on score-eligible extraction samples.",
+    "document_accuracy": "All scored scalar fields correct; measure classification and workflow outcomes separately.",
+    "ocr_confidence": "Low confidence may require review, never force ACCEPT.",
+    "negative_samples": "Exclude unsupported XML, wrong entity, malformed, unknown, duplicate, mixed and limit-only samples from positive extraction accuracy; verify expected outcome instead."
+  }
+}

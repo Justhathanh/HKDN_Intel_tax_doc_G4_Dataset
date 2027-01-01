@@ -400,7 +400,7 @@ def render_extended_pdf(doc: ExtendedDocument, path: Path):
             f"{format_vn_date(doc.issue_date)}"
             f"<br/><b>Mẫu số:</b> {doc.metadata['form_code']}"
             f" &nbsp;|&nbsp; <b>Ký hiệu:</b> {doc.metadata['form_symbol']}"
-            f" &nbsp;|&nbsp; <b>Số:</b> {doc.reference_code}"
+            f" &nbsp;|&nbsp; <b>Số giấy nộp tiền:</b> {doc.reference_code}"
         )
     elif doc.document_type == "tax_notice":
         header_text = (
@@ -415,7 +415,7 @@ def render_extended_pdf(doc: ExtendedDocument, path: Path):
         )
 
     story.extend([
-        Paragraph(header_text, cell_c),
+        Paragraph(header_text + f"<br/><b>Đơn vị tiền tệ:</b> {doc.currency}", cell_c),
         Spacer(1, 2 * mm),
         Paragraph("DỮ LIỆU GIẢ LẬP - KHÔNG CÓ GIÁ TRỊ PHÁP LÝ", wm_style),
         Spacer(1, 3 * mm),
@@ -460,7 +460,7 @@ def render_extended_pdf(doc: ExtendedDocument, path: Path):
     elif doc.document_type == "state_budget_payment":
         meta_line = (
             f"<br/><b>Người nộp:</b> {doc.metadata['taxpayer_name']}"
-            f" &nbsp;|&nbsp; <b>MST:</b> {doc.metadata['taxpayer_tax_code']}"
+            f"<br/><b>MST:</b> {doc.metadata['taxpayer_tax_code']}"
             f"<br/><b>Ngày nộp:</b> {format_vn_date(doc.metadata['payment_date'])}"
             f" &nbsp;|&nbsp; <b>Kho bạc:</b> {doc.metadata['treasury_name']}"
             f"<br/><b>Tài khoản Kho bạc:</b> {doc.metadata['treasury_account']}"
@@ -520,7 +520,13 @@ def render_extended_pdf(doc: ExtendedDocument, path: Path):
             Paragraph(money(it["unit_price"]), cell_r),
             Paragraph(money(it["amount"]), cell_r),
         ])
-    rows.append(["", "Tổng cộng:", "", "", "", Paragraph(f"<b>{money(doc.total_amount)}</b>", cell_r)])
+    summary_start = len(rows)
+    if doc.document_type in {"adjustment_invoice", "replacement_invoice"} and doc.metadata.get("vat_amount") is not None:
+        subtotal = doc.metadata.get("subtotal", doc.total_amount - Decimal(str(doc.metadata["vat_amount"])))
+        rows.append([Paragraph(f"<b>Tổng tiền hàng:</b> {money(subtotal)}", cell_r), "", "", "", "", ""])
+        rows.append([Paragraph(f"<b>Tổng tiền thuế GTGT:</b> {money(doc.metadata['vat_amount'])}", cell_r), "", "", "", "", ""])
+    # Span starts at column zero, so the label has to be in that cell.
+    rows.append([Paragraph(f"<b>Tổng tiền thanh toán:</b> {money(doc.total_amount)}", cell_r), "", "", "", "", ""])
 
     tbl = Table(rows, colWidths=[12 * mm, 76 * mm, 16 * mm, 14 * mm, 30 * mm, 32 * mm], repeatRows=1)
     tbl.setStyle(TableStyle([
@@ -529,8 +535,8 @@ def render_extended_pdf(doc: ExtendedDocument, path: Path):
         ("FONTNAME", (0, -1), (-1, -1), bold_font),
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#edf2f7")),
         ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#718096")),
-        ("SPAN", (0, -1), (4, -1)),
-        ("ALIGN", (0, -1), (4, -1), "RIGHT"),
+        *[("SPAN", (0, row), (5, row)) for row in range(summary_start, len(rows))],
+        ("ALIGN", (0, summary_start), (5, -1), "RIGHT"),
         ("PADDING", (0, 0), (-1, -1), 5),
     ]))
     story.extend([tbl, Spacer(1, 3 * mm)])

@@ -24,6 +24,8 @@ from .factory import create_sample_invoice, mutate_invoice
 from .model import Party
 from .registry import DOCUMENT_TYPE_REGISTRY
 from .extended_validation import validate_extended_document
+from .batch_generator import _apply_company_to_vat, _apply_company_to_extended
+from .quality_pipeline import expand_invoice_for_multi_page
 
 WATERMARK = "DỮ LIỆU GIẢ LẬP - KHÔNG CÓ GIÁ TRỊ PHÁP LÝ"
 OTHER_TAX_IDS = ("9977777777", "9988888888")
@@ -35,6 +37,8 @@ COLUMNS = [
     "issue_date", "seller_name", "seller_tax_id", "seller_address",
     "buyer_name", "buyer_tax_id", "buyer_address", "currency",
     "line_items_json", "vat_rates_json", "net_total", "tax_total", "gross_total",
+    "input_profile", "expected_pipeline_outcome", "expected_system_type", "review_policy",
+    "canonical_json", "relationship_role", "related_document_uuid",
 ]
 
 CASE_DOCUMENT_TYPES = {
@@ -44,7 +48,9 @@ CASE_DOCUMENT_TYPES = {
     "image_blur": "vat_invoice",
     "image_png": "vat_invoice",
     "boundary_valid": "vat_invoice",
+    "multi_page": "vat_invoice",
     "related_pair": "vat_invoice",
+    "related_original": "vat_invoice",
     "duplicate": "vat_invoice",
     "wrong_entity": "vat_invoice",
     "submission_receipt": "submission_receipt",
@@ -61,9 +67,11 @@ CASE_TRIAGE = {
     "image_blur": "ACCEPT",
     "image_png": "ACCEPT",
     "boundary_valid": "ACCEPT",
+    "multi_page": "ACCEPT",
     "related_pair": "ACCEPT",
+    "related_original": "ACCEPT",
     "duplicate": "DUPLICATE",
-    "wrong_entity": "NEEDS_RESUBMISSION",
+    "wrong_entity": "IRRELEVANT",
     "submission_receipt": "IRRELEVANT",
     "tax_notice": "IRRELEVANT",
     "unknown": "IRRELEVANT",
@@ -88,11 +96,7 @@ XML_EXTRACTABLE_FIELDS = {
 
 def invoice_for(company: dict, direction: str, seed: int):
     inv = create_sample_invoice(seed, scenario="valid")
-    party = Party(name=company["legal_name"], address=company.get("address", ""), tax_code=company["tax_code"])
-    if direction == "incoming":
-        inv.buyer = party
-    else:
-        inv.seller = party
+    _apply_company_to_vat(inv, company, direction)
     return inv
 
 
@@ -132,6 +136,39 @@ def truth(inv) -> dict:
     }
 
 
+
+def extended_truth(doc) -> dict:
+    """Only score canonical fields explicitly represented by a supported input.
+
+    The complete generator record belongs in canonical_json, not the OCR answer map.
+    A missing/not-applicable field must never be manufactured as a zero or fake ID.
+    """
+    m = doc.metadata
+    fields = {"issue_date": doc.issue_date, "seller_name": doc.issuer_name,
+              "seller_tax_id": doc.issuer_tax_code, "seller_address": doc.issuer_address,
+              "buyer_name": doc.recipient_name, "buyer_tax_id": doc.recipient_tax_code,
+              "buyer_address": doc.recipient_address, "currency": doc.currency}
+    if doc.document_type in {"sales_invoice", "adjustment_invoice", "replacement_invoice"}:
+        fields.update(invoice_form=m.get("form_number"), invoice_series=m.get("series"),
+                      invoice_number=m.get("invoice_number"), gross_total=str(doc.total_amount))
+        if doc.document_type != "sales_invoice":
+            fields.update(net_total=str(m["subtotal"]), tax_total=str(m["vat_amount"]))
+    elif doc.document_type == "state_budget_payment":
+        fields.update(invoice_form=m.get("form_code"), invoice_series=m.get("form_symbol"),
+                      reference_code=doc.reference_code, gross_total=str(doc.total_amount))
+    elif doc.document_type == "tax_notice":
+        fields.update(invoice_form=m.get("notice_code"), reference_code=m.get("notice_number"),
+                      gross_total=str(doc.total_amount))
+    elif doc.document_type == "fee_receipt":
+        fields.update(receipt_number=m.get("receipt_number"), invoice_series=m.get("serial"),
+                      gross_total=str(doc.total_amount))
+    elif doc.document_type == "pit_withholding":
+        fields.update(reference_code=m.get("certificate_number"), taxable_income=str(m["taxable_income"]),
+                      tax_withheld=str(m["withheld_tax"]), income_period=m.get("income_period"))
+    # Line-item evidence is stored separately from scalar field accuracy.
+    fields["line_items_json"] = json.dumps(doc.to_dict().get("items", []), ensure_ascii=False, sort_keys=True)
+    return {k: v for k, v in fields.items() if v is not None and v != ""}
+
 def hdon_xml(inv) -> bytes:
     """XML theo biến thể tct-hdon-v1 mà repo chính đọc. Chưa đối chiếu với schema pháp lý."""
     def add(parent, tag, text=None):
@@ -159,6 +196,16 @@ def hdon_xml(inv) -> bytes:
     ET.indent(root)
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
+
+
+def pad_pdf_for_limit(data: bytes, target: int) -> bytes:
+    """Keep the EOF and startxref visible to strict PDF readers after padding."""
+    position = data.rfind(b"startxref")
+    if position < 0 or len(data) > target:
+        raise ValueError("Cannot pad PDF to requested boundary")
+    padding = target - len(data)
+    filler = b" " * (padding - 1) + b"\n" if padding else b""
+    return data[:position] + filler + data[position:]
 
 def text_pdf(path: Path, lines: list[str], encrypt: str | None = None) -> None:
     """PDF chữ đơn giản, mỗi phần tử một dòng (reportlab để pypdf của repo chính đọc được)."""
@@ -290,7 +337,7 @@ def _upload_input_path(row: dict, document_id: str) -> str:
     case = row.get("case", "")
     if case == "unknown":
         return f"inputs/unknown_documents/{filename}"
-    if case.startswith("business_invalid_") or case == "unsafe":
+    if case.startswith("business_invalid_") or case == "unsafe" or row.get("expected_error") == "xml_unsupported_variant":
         return f"inputs/Invalid/{filename}"
     return f"inputs/{document_id}/{filename}"
 
@@ -368,7 +415,7 @@ def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[
             if items[0].get("case") == "mixed_pack":
                 pdf_rel = artifact_paths[items[0]["file"]]
                 (root / pdf_rel).parent.joinpath("manifest.json").write_text(
-                    json.dumps({"document_id": doc_id, "artifacts": [pdf_rel]}, indent=2),
+                    json.dumps({"document_id": doc_id, "artifacts": [pdf_rel], "mixed_kind": json.loads(items[0].get("canonical_json") or "{}").get("mixed_kind"), "components": [{**c, "source_file": artifact_paths.get(c["source_file"])} for c in json.loads(items[0].get("canonical_json") or "{}").get("components", [])]}, ensure_ascii=False, indent=2),
                     encoding="utf-8",
                 )
 
@@ -389,6 +436,9 @@ def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[
                     artifact_paths[item["file"]] for item in items
                 ),
             }
+            canonical = next((json.loads(item.get("canonical_json") or "{}") for item in items if item.get("canonical_json") not in (None, "", "{}")), {})
+            if canonical:
+                (document_root / "canonical.json").write_text(json.dumps(canonical, ensure_ascii=False, indent=2), encoding="utf-8")
             (document_root / "manifest.json").write_text(
                 json.dumps(document_manifest, ensure_ascii=False, indent=2),
                 encoding="utf-8",
@@ -409,16 +459,32 @@ def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[
             })
             for item in items:
                 expected = json.loads(item.get("ground_truth_json") or "{}")
-                fields_gt.append({"document_id": doc_id, "sample_id": item["sample_id"], "fields": expected})
+                fields_gt.append({"document_id": doc_id, "sample_id": item["sample_id"], "fields": expected,
+                    "score_eligible": item.get("expected") == "extract",
+                    "scored_scalar_keys": sorted(k for k,v in expected.items() if not k.endswith("_json") and isinstance(v,(str,int,float))) if item.get("expected") == "extract" else []})
                 classification_gt.append({
                     "document_id": doc_id, "sample_id": item["sample_id"],
                     "document_type": item.get("expected_document_type", "unknown"),
                     "expected_triage": item.get("expected_triage", ""),
+                    "expected_system_type": item.get("expected_system_type") or None,
+                    "expected_pipeline_outcome": item.get("expected_pipeline_outcome"),
+                    "expected_error": item.get("expected_error") or None,
+                    "review_policy": item.get("review_policy"),
                 })
                 index_rows.append({
                     "document_id": doc_id, "sample_id": item["sample_id"],
                     "path": artifact_paths[item["file"]], "sha256": hashes[item["file"]],
+                    "input_path": _upload_input_path(item, doc_id), "case": item.get("case"),
+                    "input_profile": item.get("input_profile"), "expected_pipeline_outcome": item.get("expected_pipeline_outcome"),
+                    "expected_system_type": item.get("expected_system_type"), "expected_error": item.get("expected_error"),
+                    "expected_triage": item.get("expected_triage"), "review_policy": item.get("review_policy"),
                 })
+                if item.get("case") == "mixed_pack":
+                    mixed = json.loads(item.get("canonical_json") or "{}")
+                    for component in mixed.get("components", []):
+                        relationships_gt.append({"type": "mixed_component", "mixed_kind": mixed["mixed_kind"],
+                            "document_id": doc_id, "path": artifact_paths[item["file"]],
+                            **component, "source_file": artifact_paths.get(component["source_file"])})
                 if item.get("duplicate_of"):
                     relationships_gt.append({
                         "type": "duplicate", "document_id": doc_id,
@@ -437,6 +503,24 @@ def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[
                     except Exception:
                         pass
 
+        canonical_index = {}
+        for doc_id, items in grouped.items():
+            for item in items:
+                c = json.loads(item.get("canonical_json") or "{}")
+                if c.get("document_id") and item.get("relationship_role") == "original" and Path(item["file"]).suffix == ".pdf":
+                    canonical_index[c["document_id"]] = (doc_id, artifact_paths[item["file"]])
+        for doc_id, items in grouped.items():
+            target = next((item for item in items if item.get("related_document_uuid")), None)
+            if not target:
+                continue
+            source = canonical_index.get(target["related_document_uuid"])
+            if source is None:
+                raise RuntimeError("Related invoice has no actual original in this dataset")
+            relation = {"type": target["relationship_role"], "scenario_id": target["scenario_id"],
+                        "document_id": doc_id, "source_document_id": source[0], "source_file": source[1]}
+            relationships_gt.append(relation)
+            (root / "documents" / doc_id / "relationship.json").write_text(json.dumps(relation,ensure_ascii=False,indent=2),encoding="utf-8")
+        shutil.copyfile(out / "expected.csv", root / "expected.csv")
         catalogs = {
             "documents.json": documents_gt,
             "fields.json": fields_gt,
@@ -451,7 +535,7 @@ def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[
 
         import csv as csv_module
         with (root / "dataset_index.csv").open("w", newline="", encoding="utf-8-sig") as handle:
-            writer = csv_module.DictWriter(handle, fieldnames=["document_id", "sample_id", "path", "sha256"])
+            writer = csv_module.DictWriter(handle, fieldnames=["document_id", "sample_id", "path", "sha256", "input_path", "case", "input_profile", "expected_pipeline_outcome", "expected_system_type", "expected_error", "expected_triage", "review_policy"])
             writer.writeheader()
             writer.writerows(index_rows)
         (root / "manifest.json").write_text(json.dumps({
@@ -496,7 +580,7 @@ def _write_full_dataset_archive(out: Path, rows: list[dict], document_ids: dict[
                 naming_errors.append(name)
                 continue
             folder, filename = parts[2], parts[3]
-            if filename in {"relationship.json", "manifest.json"}:
+            if filename in {"relationship.json", "manifest.json", "canonical.json"}:
                 continue
             stem = PurePosixPath(filename).stem
             if stem not in {folder, f"{folder}_scan", f"{folder}-layout-b"} and not (
@@ -567,7 +651,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
     # Keep the directory name Windows-safe. The full selection is recorded in manifest.json.
     selection_key = ",".join(sorted(selected_types or ["legacy-acceptance"]))
     config_digest = hashlib.sha256(
-        f"{company['id']}|{seed}|{count}|{selection_key}".encode("utf-8")
+        f"v2|{company['id']}|{seed}|{count}|{selection_key}".encode("utf-8")
     ).hexdigest()[:10]
     company_slug = re.sub(r"[^A-Za-z0-9_-]+", "-", str(company["id"])).strip("-_")[:20] or "company"
     name = f"thtax-{company_slug}-s{seed}-n{count}-{config_digest}"
@@ -596,6 +680,9 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
         scenario_id: str = "",
         available_fields: set[str] | None = None,
         expected_document_type_override: str | None = None,
+        canonical: dict | None = None,
+        relationship_role: str = "",
+        related_document_uuid: str = "",
     ):
         observed_values = (
             ground_truth or {}
@@ -603,6 +690,8 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
             else truth(inv) if inv else {}
         )
         expected_values = ground_truth if ground_truth is not None else observed_values
+        if expected == "accept_limit_only":
+            observed_values = expected_values = {}
         if available_fields is not None:
             observed_values = {
                 key: value for key, value in observed_values.items()
@@ -614,7 +703,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
             }
         if expected_document_type_override:
             document_type = expected_document_type_override
-            expected_triage = "ACCEPT"
+            expected_triage = "IRRELEVANT" if expected_error == "xml_unsupported_variant" else "ACCEPT"
         elif case.startswith("business_invalid_"):
             error_kind = case.removeprefix("business_invalid_")
             document_type = "vat_invoice"
@@ -629,7 +718,20 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
             for key in sorted(set(expected_values) | set(observed_values))
             if expected_values.get(key) != observed_values.get(key)
         }
+        suffix = Path(rel).suffix.lower()
+        unsupported_xml = expected_error == "xml_unsupported_variant"
+        profile = "unsupported-internal-xml" if unsupported_xml else "tct-hdon-v1" if suffix == ".xml" and expected == "extract" else "synthetic-pdf-or-image" if suffix in {".pdf", ".png", ".jpg", ".jpeg"} else "negative-input"
+        pipeline = "rejected_after_processing" if unsupported_xml or case == "wrong_entity" else "duplicate" if case == "duplicate" else "reject_or_quarantine" if case == "unsafe" else "needs_review_or_rejected" if case in {"unknown", "submission_receipt"} else "needs_review" if case.startswith("business_invalid_") or case == "mixed_pack" else "accepted_for_limit_test" if expected == "accept_limit_only" else "processed"
+        system_type = "" if unsupported_xml or suffix == ".xml" else "tax_invoice" if document_type == "vat_invoice" else "MIXED" if document_type == "mixed_document" else "unknown" if document_type in {"submission_receipt", "invalid_input", "unknown"} else document_type
+        review_policy = "reject" if unsupported_xml or case == "unsafe" else "do_not_auto_accept" if pipeline in {"needs_review", "needs_review_or_rejected", "rejected_after_processing", "duplicate"} else "manual_if_low_ocr_confidence" if suffix in {".png", ".jpg", ".jpeg"} or case == "pdf_scan" else "input_limit_only" if expected == "accept_limit_only" else "validate_before_accept"
         rows.append({
+            "input_profile": profile,
+            "expected_pipeline_outcome": pipeline,
+            "expected_system_type": system_type,
+            "review_policy": review_policy,
+            "canonical_json": json.dumps(canonical if canonical is not None else inv.to_dict() if inv else {}, ensure_ascii=False,sort_keys=True),
+            "relationship_role": relationship_role,
+            "related_document_uuid": related_document_uuid,
             "sample_id": f"SAMPLE-{len(rows) + 1:05d}",
             "file": rel,
             "case": case,
@@ -715,70 +817,42 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
             for index in range(count):
                 current_seed = next(next_seed)
                 document = create_extended_document(type_key, seed=current_seed)
-                company_party = {
-                    "name": company["legal_name"],
-                    "tax_code": company["tax_code"],
-                    "address": company.get("address", ""),
-                }
-                if type_key in {"sales_invoice", "adjustment_invoice", "replacement_invoice"}:
-                    company_role = "recipient" if direction == "incoming" else "issuer"
-                elif type_key in {"state_budget_payment", "tax_notice", "fee_receipt"}:
-                    company_role = "recipient"
-                elif type_key == "pit_withholding":
-                    company_role = "issuer"
-                else:
-                    raise ValueError(f"No company-role contract defined for {type_key}")
-                for field, value in company_party.items():
-                    setattr(document, f"{company_role}_{field}", value)
-
+                _apply_company_to_extended(document, company, direction)
+                scenario_id = ""
+                related_uuid = ""
+                relationship_role = ""
+                if type_key in {"adjustment_invoice", "replacement_invoice"}:
+                    scenario_id = f"RELATED-{type_key}-{direction}-{index + 1:03d}"
+                    source = invoice_for(company, direction, next(next_seed))
+                    # Match the same parties, series and dates with an actual generated original.
+                    source.seller = Party(document.issuer_name, document.issuer_address, document.issuer_tax_code)
+                    source.buyer = Party(document.recipient_name, document.recipient_address, document.recipient_tax_code)
+                    source.issue_date = document.metadata["reference_issue_date"]
+                    related_uuid = source.document_id
+                    document.metadata.update(references_document_id=related_uuid,
+                        reference_invoice_number=source.invoice_number, reference_series=source.series,
+                        reference_issue_date=source.issue_date, scenario_id=scenario_id, role=type_key,
+                        root_invoice_type="vat_invoice")
+                    relationship_role = type_key
+                    original_id = f"vat-original-{type_key}-{direction}-{index + 1:03d}"
+                    # The original is a real record in the same pack; it is not a dangling UUID.
+                    original_xml = f"documents/{original_id}/{original_id}.xml"
+                    original_pdf = f"documents/{original_id}/{original_id}.pdf"
+                    path_of(original_xml).write_bytes(hdon_xml(source)); export_pdf(source, path_of(original_pdf))
+                    record(original_xml, "related_original", "extract", source, direction, "tct-hdon-v1", scenario_id=scenario_id,
+                           available_fields=XML_EXTRACTABLE_FIELDS, relationship_role="original")
+                    record(original_pdf, "related_original", "extract", source, direction, "A", scenario_id=scenario_id, relationship_role="original")
+                    with pymupdf.open(files / original_pdf) as rendered:
+                        pixmap = rendered[0].get_pixmap(matrix=pymupdf.Matrix(2, 2), alpha=False)
+                        for ext in ("png", "jpg"):
+                            original_img = f"documents/{original_id}/{original_id}.{ext}"
+                            pixmap.save(path_of(original_img))
+                            record(original_img, "related_original", "extract", source, direction, ext.upper(), scenario_id=scenario_id, relationship_role="original")
                 validation_errors = validate_extended_document(document)
                 if validation_errors:
-                    raise RuntimeError(
-                        f"Selected Core {type_key} failed validation: "
-                        + "; ".join(validation_errors)
-                    )
+                    raise RuntimeError(f"Selected Core {type_key} failed validation: " + "; ".join(validation_errors))
                 canonical = document.to_dict()
-                metadata = canonical.get("metadata", {})
-                selected_ground_truth = {
-                    **canonical,
-                    "invoice_form": (
-                        metadata.get("form_number")
-                        or metadata.get("form_code")
-                        or metadata.get("display_form_code")
-                        or metadata.get("template_code")
-                        or ""
-                    ),
-                    "invoice_series": (
-                        metadata.get("series")
-                        or metadata.get("serial")
-                        or metadata.get("form_symbol")
-                        or document.reference_code
-                    ),
-                    "invoice_number": (
-                        metadata.get("invoice_number")
-                        or metadata.get("receipt_number")
-                        or metadata.get("certificate_number")
-                        or metadata.get("notice_number")
-                        or document.reference_code
-                    ),
-                    "issue_date": document.issue_date,
-                    "seller_name": document.issuer_name,
-                    "seller_tax_id": document.issuer_tax_code,
-                    "seller_address": document.issuer_address,
-                    "buyer_name": document.recipient_name,
-                    "buyer_tax_id": document.recipient_tax_code,
-                    "buyer_address": document.recipient_address,
-                    "currency": document.currency,
-                    "line_items_json": json.dumps(canonical.get("items", []), ensure_ascii=False, sort_keys=True),
-                    "vat_rates_json": json.dumps(
-                        metadata.get("vat_breakdown", metadata.get("tax_rate", [])),
-                        ensure_ascii=False,
-                        sort_keys=True,
-                    ),
-                    "net_total": str(document.total_amount),
-                    "tax_total": str(metadata.get("vat_amount", metadata.get("withheld_tax", "0"))),
-                    "gross_total": str(document.total_amount),
-                }
+                selected_ground_truth = extended_truth(document)
                 logical_id = f"{type_key}-selected-{direction}-{index + 1:03d}"
                 pdf_rel = f"documents/{logical_id}/{logical_id}.pdf"
                 png_rel = f"documents/{logical_id}/{logical_id}.png"
@@ -794,20 +868,28 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
                     pixmap.save(path_of(jpg_rel))
                 path_of(xml_rel).write_bytes(extended_xml(canonical))
 
-                for rel, layout in (
-                    (pdf_rel, "PDF"), (png_rel, "PNG"),
-                    (jpg_rel, "JPG"), (xml_rel, "XML"),
-                ):
-                    record(
-                        rel,
-                        "selected_core",
-                        "extract",
-                        direction=direction,
-                        layout=layout,
-                        ground_truth=selected_ground_truth,
-                        expected_document_type_override=type_key,
-                    )
+                for rel, layout in ((pdf_rel, "PDF"), (png_rel, "PNG"), (jpg_rel, "JPG"), (xml_rel, "XML")):
+                    unsupported = layout == "XML"
+                    record(rel, "selected_core", "reject_or_quarantine" if unsupported else "extract",
+                        direction=direction, layout=layout, ground_truth={} if unsupported else selected_ground_truth,
+                        expected_document_type_override=type_key, expected_error="xml_unsupported_variant" if unsupported else "",
+                        canonical=canonical, scenario_id=scenario_id, relationship_role=relationship_role,
+                        related_document_uuid=related_uuid)
 
+    if include_vat_baseline:
+        multi_seed = next(next_seed)
+        multi = invoice_for(company, "incoming", multi_seed)
+        expand_invoice_for_multi_page(multi, multi_seed, target_lines=42)
+        multi_id = "vat-multi-page-001"
+        multi_pdf = f"documents/{multi_id}/{multi_id}.pdf"
+        multi_xml = f"documents/{multi_id}/{multi_id}.xml"
+        export_pdf(multi, path_of(multi_pdf))
+        with pymupdf.open(files / multi_pdf) as rendered:
+            if rendered.page_count < 2 or rendered.page_count > 30:
+                raise RuntimeError("Multi-page invoice did not produce a valid multi-page PDF")
+        path_of(multi_xml).write_bytes(hdon_xml(multi))
+        record(multi_pdf, "multi_page", "extract", multi, "incoming", "A", scenario_id="MULTI-PAGE-001")
+        record(multi_xml, "multi_page", "extract", multi, "incoming", "tct-hdon-v1", scenario_id="MULTI-PAGE-001", available_fields=XML_EXTRACTABLE_FIELDS)
     if include_vat_baseline:
         # Controlled business-invalid examples retain the original values as Ground Truth.
         # The rendered input contains exactly the named mutation.
@@ -909,25 +991,34 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
             render_extended_pdf(notice, path_of(rel))
             record(rel, "tax_notice", "classify", layout="A")
 
-    mixed_source_row = next(
-        (row for row in rows if row.get("expected") == "extract" and Path(row["file"]).suffix.lower() == ".pdf"),
-        None,
-    )
-    if mixed_source_row is None:
+    mixed_sources = [row for row in rows if row.get("expected") == "extract" and row["file"].endswith(".pdf")
+                     and row.get("layout") not in {"B", "A-30-pages"} and not row["file"].endswith("_scan.pdf")]
+    if not mixed_sources:
         raise RuntimeError("Selected document types did not produce a PDF for mixed acceptance fixture")
-    mixed_source_path = files / mixed_source_row["file"]
-
+    receipt_sources = [row for row in rows if row["case"] == "submission_receipt"]
     for i in range(20):
         rel = f"unknown/{i + 1:03d}.pdf"
         text_pdf(path_of(rel), ["THỰC ĐƠN TIỆC CUỐI NĂM" if i % 2 else "BIÊN BẢN HỌP NỘI BỘ", f"Bản số {i + 1}"])
         record(rel, "unknown", "needs_review")
+        first = mixed_sources[i % len(mixed_sources)]
+        first_folder = Path(first["file"]).parent
+        other_type = [item for item in mixed_sources if item["expected_document_type"] != first["expected_document_type"]]
+        same_type = [item for item in mixed_sources if item["expected_document_type"] == first["expected_document_type"] and Path(item["file"]).parent != first_folder]
+        if i % 3 == 0 and other_type:
+            second, kind = other_type[i % len(other_type)], "different_document_types"
+        elif i % 3 == 1 and same_type:
+            second, kind = same_type[i % len(same_type)], "distinct_documents_same_type"
+        else:
+            second, kind = receipt_sources[i % len(receipt_sources)], "supported_plus_submission_receipt"
         rel = f"mixed/{i + 1:03d}.pdf"
-        with pymupdf.open(mixed_source_path) as merged, \
-                pymupdf.open(files / f"receipt/A-{i % count + 1:03d}.pdf") as second:
-            merged.insert_pdf(second)
+        with pymupdf.open(files / first["file"]) as merged, pymupdf.open(files / second["file"]) as other:
+            first_pages, second_pages = merged.page_count, other.page_count
+            merged.insert_pdf(other)
             merged.set_metadata({"subject": f"mixed-{i}"})
             merged.save(path_of(rel))
-        record(rel, "mixed_pack", "needs_review")
+        components = [{"source_file": first["file"], "source_sample_id": first["sample_id"], "source_type": first["expected_document_type"], "page_start": 1, "page_end": first_pages},
+                      {"source_file": second["file"], "source_sample_id": second["sample_id"], "source_type": second["expected_document_type"], "page_start": first_pages + 1, "page_end": first_pages + second_pages}]
+        record(rel, "mixed_pack", "needs_review", canonical={"mixed_kind": kind, "components": components})
 
     path_of("unsafe/xxe.xml").write_text(
         '<?xml version="1.0"?><!DOCTYPE HDon [<!ENTITY x SYSTEM "file:///etc/passwd">]><HDon>&x;</HDon>',
@@ -948,7 +1039,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
     size_limit = 20 * 1024 * 1024
     if len(source_bytes) >= size_limit:
         raise RuntimeError("Minimal boundary PDF is unexpectedly larger than 20 MiB")
-    exact_size_pdf = source_bytes + (b" " * (size_limit - len(source_bytes)))
+    exact_size_pdf = pad_pdf_for_limit(source_bytes, size_limit)
 
     if include_vat_baseline:
         # Exercise exact input limits and just-over-limit cases with valid invoice content.
@@ -956,7 +1047,8 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
         with tempfile.TemporaryDirectory() as boundary_tmp:
             boundary_source = Path(boundary_tmp) / "boundary-source.pdf"
             export_pdf(boundary_invoice, boundary_source)
-            path_of("boundary/size-20MiB.pdf").write_bytes(exact_size_pdf)
+            boundary_bytes = boundary_source.read_bytes()
+            path_of("boundary/size-20MiB.pdf").write_bytes(pad_pdf_for_limit(boundary_bytes, size_limit))
             record(
                 "boundary/size-20MiB.pdf",
                 "boundary_valid",
@@ -973,10 +1065,11 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
             record(
                 "boundary/pages-30.pdf",
                 "boundary_valid",
-                "extract",
+                "accept_limit_only",
                 boundary_invoice,
                 "incoming",
                 "A-30-pages",
+                ground_truth={},
             )
 
     path_of("unsafe/over-20MiB.pdf").write_bytes(exact_size_pdf + b" ")
@@ -1006,7 +1099,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
     hashes = {row["file"]: hashlib.sha256((files / row["file"]).read_bytes()).hexdigest() for row in rows}
     expected_csv_sha256 = hashlib.sha256((out / "expected.csv").read_bytes()).hexdigest()
     xml_profiles = {}
-    if include_vat_baseline:
+    if include_vat_baseline or any(row.get("case") == "related_original" for row in rows):
         xml_profiles["vat_invoice"] = "tct-hdon-v1"
     for type_key in (selected_types or []):
         if type_key != "vat_invoice":
@@ -1033,7 +1126,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
         {
             "dataset_id": name,
             "dataset_profile": "THTAX_ACCEPTANCE",
-            "profile_version": "1.0",
+            "profile_version": "2.0",
             "generator_version": "0.1.0",
             "company_tax_code": company["tax_code"],
             "seed": seed,
@@ -1066,7 +1159,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
         "schema_version": "1.0",
         "dataset_id": name,
         "profile": "THTAX_ACCEPTANCE",
-        "profile_version": "1.0",
+        "profile_version": "2.0",
         "generator_version": "0.1.0",
         "synthetic": True,
         "input_contract": {
@@ -1081,7 +1174,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
                 "input_path": upload_path_by_source[row["file"]],
                 "sha256": hashes[row["file"]],
                 "bytes": (files / row["file"]).stat().st_size,
-                **({"scenario_id": row["scenario_id"]} if row.get("case") == "related_pair" else {}),
+                **({"scenario_id": row["scenario_id"]} if row.get("case") == "related_pair" or row.get("relationship_role") else {}),
                 **({
                     "duplicate_of_sample_id": sample_id_by_source[row["duplicate_of"]]
                 } if row.get("duplicate_of") else {}),
@@ -1092,7 +1185,7 @@ def build_pack(company: dict, output_root: Path, count: int = 10, seed: int = 42
     scenario_groups: dict[str, list[dict[str, str]]] = {}
     for row in rows:
         scenario_id = row.get("scenario_id", "")
-        if row.get("case") == "related_pair" and scenario_id:
+        if (row.get("case") == "related_pair" or row.get("relationship_role")) and scenario_id:
             scenario_groups.setdefault(scenario_id, []).append({
                 "sample_id": row["sample_id"],
                 "input_path": upload_path_by_source[row["file"]],
@@ -1201,6 +1294,15 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
 
     invalid_gt = []
     missing_critical = []
+    invalid_xml_profiles = []
+    invalid_party_profiles = []
+    invalid_related = []
+    canonical_originals = {}
+    for row in rows:
+        if row.get("relationship_role") == "original":
+            canonical = json.loads(row.get("canonical_json") or "{}")
+            if canonical.get("document_id"):
+                canonical_originals[canonical["document_id"]] = canonical
     invalid_duplicate_links = []
     duplicate_hash_mismatches = []
     for row in rows:
@@ -1212,13 +1314,43 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
             invalid_gt.append(row.get("file", ""))
             continue
         if row.get("expected") == "extract":
-            required = (
-                "invoice_series", "invoice_number", "issue_date",
-                "seller_tax_id", "gross_total",
-            )
-            missing_fields = [key for key in required if not expected_values.get(key)]
+            typ = row.get("expected_document_type")
+            canonical = json.loads(row.get("canonical_json") or "{}")
+            target_mst = manifest.get("company_tax_code")
+            seller, buyer = expected_values.get("seller_tax_id"), expected_values.get("buyer_tax_id")
+            if typ in {"vat_invoice", "sales_invoice", "adjustment_invoice", "replacement_invoice"}:
+                belongs = (buyer == target_mst if row.get("direction") == "incoming" else seller == target_mst)
+                if not belongs or seller == buyer:
+                    invalid_party_profiles.append(row["file"])
+            elif typ in {"state_budget_payment", "tax_notice", "fee_receipt"}:
+                if buyer != target_mst or (typ == "state_budget_payment" and canonical.get("metadata", {}).get("taxpayer_tax_code") != buyer):
+                    invalid_party_profiles.append(row["file"])
+            elif typ == "pit_withholding" and seller != target_mst:
+                invalid_party_profiles.append(row["file"])
+            if row.get("related_document_uuid"):
+                source = canonical_originals.get(row["related_document_uuid"])
+                meta = canonical.get("metadata", {})
+                if (not source or source["seller"]["tax_code"] != seller or source["buyer"]["tax_code"] != buyer
+                        or source["invoice_number"] != meta.get("reference_invoice_number") or source["series"] != meta.get("reference_series")
+                        or source["issue_date"] != meta.get("reference_issue_date") or source["issue_date"] > canonical.get("issue_date", "")):
+                    invalid_related.append(row["file"])
+
+            required = ("issue_date", "seller_tax_id")
+            required += ("invoice_series", "invoice_number", "gross_total") if typ in {"vat_invoice", "sales_invoice", "adjustment_invoice", "replacement_invoice"} else ("receipt_number", "gross_total") if typ == "fee_receipt" else ("reference_code", "taxable_income", "tax_withheld", "income_period") if typ == "pit_withholding" else ("reference_code", "gross_total")
+            missing_fields = [key for key in required if expected_values.get(key) in (None, "")]
             if missing_fields:
                 missing_critical.append({"file": row.get("file"), "fields": missing_fields})
+        if Path(row.get("file", "")).suffix.lower() == ".xml" and row.get("file") in safe_file_paths and (row.get("expected") == "extract" or row.get("expected_error") == "xml_unsupported_variant"):
+            try:
+                xml = ET.parse(safe_file_paths[row["file"]]).getroot()
+                if row.get("expected") == "extract":
+                    fields = {"invoice_form":"TTChung/KHMSHDon", "invoice_series":"TTChung/KHHDon", "invoice_number":"TTChung/SHDon", "issue_date":"TTChung/NLap", "seller_tax_id":"NDHDon/NBan/MST", "buyer_tax_id":"NDHDon/NMua/MST", "gross_total":"NDHDon/TToan/TgTTTBSo"}
+                    if xml.tag != "HDon" or any(xml.findtext("DLHDon/" + path) != str(expected_values.get(key)) for key,path in fields.items()):
+                        invalid_xml_profiles.append(row["file"])
+                elif xml.tag != "SyntheticTaxDocument" or xml.get("schema_verified") != "false" or row.get("expected_triage") != "IRRELEVANT" or expected_values:
+                    invalid_xml_profiles.append(row["file"])
+            except (OSError, ET.ParseError):
+                invalid_xml_profiles.append(row["file"])
         duplicate_of = row.get("duplicate_of", "")
         sample_path = row.get("file", "")
         if duplicate_of:
@@ -1230,6 +1362,9 @@ def validate_pack(pack_dir: Path, upload_archive: Path | None = None) -> dict:
                 and manifest_files[sample_path] != manifest_files[duplicate_of]
             ):
                 duplicate_hash_mismatches.append(sample_path)
+    add("company_party_contract", not invalid_party_profiles, f"Invalid party profiles: {invalid_party_profiles[:10]}")
+    add("linked_original_contract", not invalid_related, f"Invalid original references: {invalid_related[:10]}")
+    add("thtax_xml_profile_contract", not invalid_xml_profiles, f"Mismatched XML or unsupported labeled positive: {invalid_xml_profiles[:10]}")
     add("ground_truth_json_valid", not invalid_gt, f"Invalid Ground Truth rows: {invalid_gt[:10]}")
     expected_file = manifest.get("expected_file", {})
     expected_hash = expected_file.get("sha256")

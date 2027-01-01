@@ -242,6 +242,13 @@ def export_pdf(inv: CanonicalInvoice, path: Path):
     story.append(Spacer(1, 3 * mm))
 
     # 4. Số tiền viết bằng chữ & Khối chữ ký điện tử giả lập
+    # Keep the explicitly labeled totals together on the last page. A multi-page
+    # table can split the summary labels from their values in the PDF text layer.
+    story.extend([
+        Paragraph(f"<b>Tổng tiền hàng:</b> {money(inv.subtotal)}", normal),
+        Paragraph(f"<b>Tổng tiền thuế GTGT:</b> {money(inv.vat_total)}", normal),
+        Paragraph(f"<b>Tổng tiền thanh toán:</b> {money(inv.grand_total)}", normal),
+    ])
     amount_words = number_to_vietnamese_words(int(inv.grand_total))
     story.append(Paragraph(f"<b>Số tiền viết bằng chữ:</b> <i>{amount_words}</i>", normal))
     story.append(Spacer(1, 6 * mm))
